@@ -136,6 +136,8 @@ pipeline reference):
    validation** (all three images, no push) → 8. **coverage** (core modules
    ≥ 85%, whole crate ≥ 80%) → 9. **cargo audit** (fails on High/Critical
    CVEs, per `.cargo/audit.toml`) → 10. **gitleaks** full-history secret scan.
+   On pushes to `main` a **compose smoke test** boots the full stack and
+   round-trips register + login (and re-runs after each Deploy).
 
 **`deploy.yml`** — `main` and `v*` tags only: build the three images (ledger,
 core-api, web) → push to GHCR with immutable `sha-<short>`/semver tags →

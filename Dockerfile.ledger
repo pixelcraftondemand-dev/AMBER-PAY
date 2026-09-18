@@ -6,7 +6,10 @@
 # Build context is the repository root (the cargo workspace lives there):
 #   docker build -f Dockerfile.ledger .
 
-FROM rust:1.83-slim AS build
+# Toolchain note: pinned >= 1.98 because transitive deps (e.g. idna_adapter)
+# ship manifests newer cargo editions parse; 1.83 fails with "failed to parse
+# manifest" during dependency download.
+FROM rust:1.98-slim AS build
 WORKDIR /src
 
 # Layer cache: build dependencies first against stub sources so source edits
