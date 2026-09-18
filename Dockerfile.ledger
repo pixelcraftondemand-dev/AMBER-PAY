@@ -1,0 +1,38 @@
+# Multi-stage build for the Rust ledger engine.
+# Stage 1 compiles the tonic-based gRPC server; stage 2 ships the static-ish
+# binary in a minimal image. Migrations are embedded at compile time by
+# sqlx::migrate!, so the runtime image needs no files beyond the binary.
+#
+# Build context is the repository root (the cargo workspace lives there):
+#   docker build -f Dockerfile.ledger .
+
+FROM rust:1.83-slim AS build
+WORKDIR /src
+
+# Layer cache: build dependencies first against stub sources so source edits
+# don't recompile the whole dependency tree on every change.
+COPY Cargo.toml Cargo.lock ./
+COPY ledger/Cargo.toml ledger/Cargo.toml
+RUN mkdir -p ledger/src && \
+    echo "pub fn placeholder() {}" > ledger/src/lib.rs && \
+    echo "fn main() {}" > ledger/src/main.rs
+RUN cargo build --release -p anbarr-ledger || true
+# Remove stubs so the real source copy below triggers a rebuild of the crate
+# itself (deps stay cached), not because of the placeholder trick above.
+RUN rm -rf ledger/src
+
+COPY ledger ./ledger
+RUN touch ledger/src/lib.rs ledger/src/main.rs && \
+    cargo build --release -p anbarr-ledger && \
+    mv target/release/anbarr-ledger /out-anbarr-ledger
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/* && \
+    useradd --system --uid 10001 ledger
+COPY --from=build /out-anbarr-ledger /usr/local/bin/anbarr-ledger
+USER ledger
+EXPOSE 50051
+# LEDGER_GRPC_TOKEN is required in every real environment; APP_ENV=dev is for
+# local-only testing (see ledger/src/main.rs).
+ENTRYPOINT ["/usr/local/bin/anbarr-ledger"]

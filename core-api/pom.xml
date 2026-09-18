@@ -21,6 +21,10 @@
         <maven.compiler.release>21</maven.compiler.release>
         <protobuf.version>4.28.2</protobuf.version>
         <grpc.version>1.68.1</grpc.version>
+        <!-- protoc/grpc-java plugin artifacts are per-OS; resolve the classifier
+             at build time so the build works on Windows dev boxes and Linux CI
+             alike (github.com/trustin/os-maven-plugin). -->
+        <os.detect.classifier>true</os.detect.classifier>
     </properties>
 
     <dependencies>
@@ -75,6 +79,15 @@
     </dependencies>
 
     <build>
+        <!-- Provides os.detected.classifier for the protoc plugin artifacts
+             below (windows-x86_64 on dev boxes, linux-x86_64 in CI/containers). -->
+        <extensions>
+            <extension>
+                <groupId>kr.motd.maven</groupId>
+                <artifactId>os-maven-plugin</artifactId>
+                <version>1.7.1</version>
+            </extension>
+        </extensions>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
@@ -85,12 +98,12 @@
                 <artifactId>protobuf-maven-plugin</artifactId>
                 <version>0.6.1</version>
                 <configuration>
-                    <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:windows-x86_64</protocArtifact>
+                    <protocArtifact>com.google.protobuf:protoc:${protobuf.version}:exe:${os.detected.classifier}</protocArtifact>
                     <protoSourceRoot>${project.basedir}/../ledger/proto</protoSourceRoot>
                     <outputDirectory>${project.build.directory}/generated-sources/protobuf/java</outputDirectory>
                     <clearOutputDirectory>false</clearOutputDirectory>
                     <pluginId>grpc-java</pluginId>
-                    <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:windows-x86_64</pluginArtifact>
+                    <pluginArtifact>io.grpc:protoc-gen-grpc-java:${grpc.version}:exe:${os.detected.classifier}</pluginArtifact>
                 </configuration>
                 <executions>
                     <execution>

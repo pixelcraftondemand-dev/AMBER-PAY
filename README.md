@@ -123,25 +123,36 @@ need a database, so they run in CI instead of the hook.
 
 ## CI/CD
 
-GitHub Actions (`.github/workflows/ci.yml`), staged to fail fast:
+GitHub Actions, two workflows (see [docs/ci-cd.md](docs/ci-cd.md) for the full
+pipeline reference):
 
-1. **fmt check** → 2. **clippy** (warnings as errors) → 3. **cargo check**
-   (type check) → 4. **unit + property tests** → 5. **integration tests**
-   against a disposable `postgres:16` service container (the Rust equivalent
-   of Testcontainers) → 6. **release build** → 7. **coverage** (core modules
-   ≥ 85%, whole crate ≥ 80%) → 8. **cargo audit** (fails on High/Critical
-   CVEs, per `.cargo/audit.toml`) → 9. **gitleaks** full-history secret scan.
+**`ci.yml`** — every push/PR, staged to fail fast, all jobs read-only:
 
-Cargo dependencies are cached between runs to keep the pipeline fast.
+1. **fmt check** → 2. **clippy** (warnings as errors) → 3. **ledger tests**
+   (unit + property, then integration against a disposable `postgres:16`
+   service container — the Rust equivalent of Testcontainers) → 4. **core-api
+   tests** (`mvn test`, Java 21) → 5. **web tests** (typecheck, vitest,
+   production build) → 6. **release build** (`--locked`) → 7. **Docker build
+   validation** (all three images, no push) → 8. **coverage** (core modules
+   ≥ 85%, whole crate ≥ 80%) → 9. **cargo audit** (fails on High/Critical
+   CVEs, per `.cargo/audit.toml`) → 10. **gitleaks** full-history secret scan.
 
-`.github/workflows/security-nightly.yml` re-runs the audit and secret scans
-daily, so new advisories or leaked secrets surface even with no code changes.
+**`deploy.yml`** — `main` and `v*` tags only: build the three images (ledger,
+core-api, web) → push to GHCR with immutable `sha-<short>`/semver tags →
+**Trivy scan** (HIGH/CRITICAL blocks the deploy) → deploy through the
+protected **`production` environment** (optional manual approval), which
+renders `docker-compose.prod.yml` + secrets. `security-nightly.yml` re-runs
+audit + secret scans daily so new advisories surface with no code changes.
+
+Cargo, Maven, and npm dependencies are cached between runs to keep the
+pipeline fast.
 
 ### Branch protection
 
 Enabled in the GitHub repository settings (not enforceable from this repo):
 - No direct pushes to `main`; all changes land via pull request.
-- Required status checks: `lint`, `test`, `build`, `coverage`, `security`.
+- Required status checks: `lint`, `test-ledger`, `test-core-api`, `test-web`,
+  `build-ledger`, `docker-validate`, `coverage`, `security`.
 - At least **1 approving review** required before merge.
 
 ## Security

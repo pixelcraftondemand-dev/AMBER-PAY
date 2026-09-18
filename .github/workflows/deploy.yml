@@ -1,0 +1,166 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  # ghcr.io/<owner>/<repo>/... — lowercase is required by the registry.
+  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+
+jobs:
+  build-push:
+    name: build & push images
+    runs-on: ubuntu-latest
+    outputs:
+      ledger_tag: ${{ steps.meta.outputs.tag }}
+      core_api_tag: ${{ steps.meta.outputs.tag }}
+      web_tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: meta
+        name: Compute image tags
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/v}"
+          else
+            TAG="sha-${GITHUB_SHA::8}"
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Deploying tag: $TAG"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push ledger
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.ledger
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/anbarr-ledger:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/anbarr-ledger:main
+          cache-from: type=gha,scope=ledger
+          cache-to: type=gha,scope=ledger,mode=max
+
+      - name: Build & push core-api
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.core-api
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/anbarr-core-api:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/anbarr-core-api:main
+          cache-from: type=gha,scope=core-api
+          cache-to: type=gha,scope=core-api,mode=max
+
+      - name: Build & push web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.web
+          push: true
+          tags: |
+            ${{ env.IMAGE_PREFIX }}/anbarr-web:${{ steps.meta.outputs.tag }}
+            ${{ env.IMAGE_PREFIX }}/anbarr-web:main
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,scope=web,mode=max
+
+      - name: Log out of registry
+        if: always()
+        run: docker logout ${{ env.REGISTRY }}
+
+  scan:
+    name: trivy scan (block on HIGH/CRITICAL)
+    runs-on: ubuntu-latest
+    needs: build-push
+    steps:
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Scan all three images
+        env:
+          TAG: ${{ needs.build-push.outputs.ledger_tag }}
+        run: |
+          images=(
+            "${{ env.IMAGE_PREFIX }}/anbarr-ledger:$TAG"
+            "${{ env.IMAGE_PREFIX }}/anbarr-core-api:$TAG"
+            "${{ env.IMAGE_PREFIX }}/anbarr-web:$TAG"
+          )
+          mkdir -p trivy-report
+          failed=0
+          for img in "${images[@]}"; do
+            safe=$(echo "$img" | tr '/:' '__')
+            echo "Scanning $img"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+              -v "$PWD/trivy-report:/report" \
+              aquasec/trivy:latest image --exit-code 1 --severity HIGH,CRITICAL \
+              --ignore-unfixed --output "/report/${safe}.txt" "$img" || failed=1
+          done
+          exit $failed
+
+  deploy-prod:
+    name: deploy (production)
+    runs-on: ubuntu-latest
+    needs: [build-push, scan]
+    environment:
+      name: production
+      url: https://anbarr.sl
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Render deployment bundle
+        env:
+          TAG: ${{ needs.build-push.outputs.ledger_tag }}
+        run: |
+          mkdir -p deploy-bundle
+          cp docker-compose.prod.yml deploy-bundle/
+          cat > deploy-bundle/.env <<EOF
+          POSTGRES_USER=${POSTGRES_USER:?production secret required}
+          POSTGRES_PASSWORD=${POSTGRES_PASSWORD:?production secret required}
+          POSTGRES_DB=${POSTGRES_DB:-anbarr}
+          LEDGER_GRPC_TOKEN=${LEDGER_GRPC_TOKEN:?production secret required}
+          LEDGER_TAG=$TAG
+          CORE_API_TAG=$TAG
+          WEB_TAG=$TAG
+          EOF
+        # Environment secrets are injected by the "production" environment;
+        # a missing secret fails the deploy before anything ships.
+
+      - name: Upload deployment bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-bundle-${{ needs.build-push.outputs.ledger_tag }}
+          path: deploy-bundle/
+          retention-days: 7
+
+      # Wire this step to your target (VM via SSH, or kubectl apply for a
+      # cluster). The bundle plus environment secrets is the whole contract.
+      - name: Deploy to target
+        run: |
+          echo "Bundle ready for tag ${{ needs.build-push.outputs.ledger_tag }}."
+          echo "Hook up SSH/kubectl here; the 'production' environment gate"
+          echo "requires manual approval when configured in repo settings."

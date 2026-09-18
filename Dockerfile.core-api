@@ -1,0 +1,28 @@
+# Multi-stage build for the Java core-api.
+# Stage 1 compiles with Maven (protobuf codegen is OS-portable via
+# os-detected.classifier); stage 2 ships the boot jar on a slim JRE.
+#
+# Build context is the repository root: the pom expects the proto contract at
+# ../ledger/proto relative to core-api, so the image keeps that layout:
+#   docker build -f Dockerfile.core-api .
+
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+
+# Dependency layer: pom first so source edits don't re-download dependencies.
+COPY core-api/pom.xml core-api/pom.xml
+COPY ledger/proto/ ledger/proto/
+RUN cd core-api && mvn -q -B dependency:go-offline || true
+
+COPY core-api/ core-api/
+RUN cd core-api && mvn -q -B -DskipTests package
+
+FROM eclipse-temurin:21-jre
+RUN useradd --system --uid 10002 coreapi
+WORKDIR /app
+COPY --from=build /src/core-api/target/core-api-0.1.0.jar /app/core-api.jar
+USER coreapi
+EXPOSE 8080
+# In-container default; production compose/deploy overrides via env.
+ENV LEDGER_GRPC_ADDRESS=ledger:50051
+ENTRYPOINT ["java", "-jar", "/app/core-api.jar"]

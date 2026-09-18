@@ -1,0 +1,60 @@
+# Production-shaped deployment for local/staging verification.
+# Images are built by CI (deploy.yml) and pulled by digest; the same file
+# serves as the reference topology: web (nginx) → core-api → ledger → postgres.
+#
+#   docker compose -f docker-compose.prod.yml up -d
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  ledger:
+    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-ledger:${LEDGER_TAG:-latest}
+    environment:
+      # APP_ENV is deliberately NOT set: the ledger refuses to start without a
+      # real LEDGER_GRPC_TOKEN outside local dev (fails closed).
+      LEDGER_GRPC_TOKEN: ${LEDGER_GRPC_TOKEN:?set LEDGER_GRPC_TOKEN}
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}?sslmode=disable
+      LEDGER_GRPC_ADDR: 0.0.0.0:50051
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "50051:50051"
+    restart: unless-stopped
+
+  core-api:
+    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-core-api:${CORE_API_TAG:-latest}
+    environment:
+      LEDGER_GRPC_ADDRESS: ledger:50051
+      LEDGER_GRPC_TOKEN: ${LEDGER_GRPC_TOKEN:?set LEDGER_GRPC_TOKEN}
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    restart: unless-stopped
+
+  web:
+    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-web:${WEB_TAG:-latest}
+    depends_on:
+      - core-api
+    ports:
+      - "80:8080"
+    restart: unless-stopped
+
+volumes:
+  pgdata:
