@@ -1,8 +1,8 @@
 [package]
-name = "amber-ledger"
+name = "anbarr-ledger"
 version = "0.1.0"
 edition = "2021"
-description = "AMBER PAY double-entry ledger engine (Rust)"
+description = "ANBARR PAY double-entry ledger engine (Rust)"
 build = "build.rs"
 
 [dependencies]

@@ -65,8 +65,8 @@ export function Home() {
         <div>
           <div className="faint" style={{ fontSize: '.75rem' }}>{greetingNow()}</div>
           <div className="brand-lockup">
-            <img src="/icon-mark.png" alt="AmberPay mark" className="brand-mark" />
-            <img src="/amberpay-logo.svg" alt="AmberPay" className="brand-logo" />
+            <img src="/icon-mark.png" alt="AnbarrPay mark" className="brand-mark" />
+            <img src="/anbarrpay-logo.svg" alt="AnbarrPay" className="brand-logo" />
           </div>
         </div>
         <button

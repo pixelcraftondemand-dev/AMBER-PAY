@@ -10,10 +10,10 @@
         <relativePath/>
     </parent>
 
-    <groupId>sl.amberpay</groupId>
+    <groupId>sl.anbarrpay</groupId>
     <artifactId>core-api</artifactId>
     <version>0.1.0</version>
-    <name>AmberPay Core API</name>
+    <name>AnbarrPay Core API</name>
     <description>Java core API for auth, PIN verification, wallets, and transfers</description>
 
     <properties>

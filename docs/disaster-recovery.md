@@ -1,4 +1,4 @@
-# AMBER PAY — Backups & Disaster Recovery
+# ANBARR PAY — Backups & Disaster Recovery
 
 Goal: **recovery must preserve financial integrity.** A restore that loses or
 duplicates a journal is worse than downtime. The immutable double-entry

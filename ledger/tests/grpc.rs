@@ -9,10 +9,10 @@
 
 mod common;
 
-use amber_ledger::grpc::LedgerGrpc;
-use amber_ledger::grpc_proto::ledger_client::LedgerClient;
-use amber_ledger::grpc_proto::{AccountRequest, TransferRequest as PbTransferRequest};
-use amber_ledger::money::Currency;
+use anbarr_ledger::grpc::LedgerGrpc;
+use anbarr_ledger::grpc_proto::ledger_client::LedgerClient;
+use anbarr_ledger::grpc_proto::{AccountRequest, TransferRequest as PbTransferRequest};
+use anbarr_ledger::money::Currency;
 use common::{pool, truncate_all};
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, Endpoint, Server};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 static GRPC_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const TOKEN: &str = "amberpay-internal-dev";
+const TOKEN: &str = "anbarrpay-internal-dev";
 
 /// Start an in-process server on an ephemeral port; return the client with
 /// the auth header attached to every call.
@@ -34,7 +34,7 @@ const TOKEN: &str = "amberpay-internal-dev";
 /// so the reuse race is theoretical).
 async fn spawn_server() -> LedgerClient<Channel> {
     let p = pool().await;
-    let engine = amber_ledger::engine::LedgerEngine::new(p);
+    let engine = anbarr_ledger::engine::LedgerEngine::new(p);
     let server = LedgerGrpc::new(engine).into_server();
 
     // Reserve an ephemeral port, note it, release it for tonic's own bind.
@@ -97,7 +97,7 @@ fn clear_server_secret() {
 async fn balance_of(
     client: &mut LedgerClient<Channel>,
     id: String,
-) -> amber_ledger::grpc_proto::AccountResponse {
+) -> anbarr_ledger::grpc_proto::AccountResponse {
     client
         .get_account(auth(tonic::Request::new(AccountRequest { account_id: id })))
         .await
@@ -140,7 +140,7 @@ fn transfer_req_inner(key: &str, payer: &str, payee: &str, amount: i64) -> PbTra
         amount_minor: amount,
         fee_bps: 50,
         tax_bps: 0,
-        origin: Some(amber_ledger::grpc_proto::Origin {
+        origin: Some(anbarr_ledger::grpc_proto::Origin {
             user_id: origin_user.to_string(),
             channel: "grpc-test".into(),
             session_id: String::new(),
@@ -161,7 +161,7 @@ async fn grpc_transfer_replay_and_balance() {
     // payer directly (funding is a test-harness concern).
     let create = |name: &str| {
         auth(tonic::Request::new(
-            amber_ledger::grpc_proto::CreateAccountRequest {
+            anbarr_ledger::grpc_proto::CreateAccountRequest {
                 owner_type: "user".into(),
                 owner_id: Uuid::new_v4().to_string(),
                 account_type: "wallet".into(),
@@ -258,7 +258,7 @@ async fn grpc_rejects_legacy_default_token_when_env_missing() {
     ));
     req.metadata_mut().insert(
         "x-ledger-token",
-        MetadataValue::try_from("amberpay-internal-dev").expect("legacy dev token"),
+        MetadataValue::try_from("anbarrpay-internal-dev").expect("legacy dev token"),
     );
 
     let err = client

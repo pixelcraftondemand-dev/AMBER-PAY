@@ -1,6 +1,6 @@
-# AMBER PAY — Threat Model
+# ANBARR PAY — Threat Model
 
-Scope: the full AMBER PAY platform as designed in `docs/architecture.md` (Rust
+Scope: the full ANBARR PAY platform as designed in `docs/architecture.md` (Rust
 ledger service + Java core modular monolith, PostgreSQL, Redis, AWS ECS/RDS).
 Currency: SLE primary, USD secondary. Jurisdiction: Sierra Leone.
 **Every threat with a regulatory or licensing component is marked
@@ -103,7 +103,7 @@ Likelihood scale: **L**ow / **M**edium / **H**igh. Impact scale:
 - **Prevention**: RBAC least privilege (§ `docs/authorization.md`), no admin
   can create/delete/modify customer money directly, maker–checker for
   financial adjustments (§30), scoped roles, break-glass with
-  justification + alerting + review, DB role separation (`amber_app` has no
+  justification + alerting + review, DB role separation (`anbarr_app` has no
   write access to `ledger`), full audit logging.
 - **Detection**: audit log review, reconciliation drift, maker–checker
   violations, break-glass usage review.

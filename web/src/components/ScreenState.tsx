@@ -21,7 +21,7 @@ export function ScreenState({
       body: 'Balances and transactions may be out of date. Money-moving actions are disabled until you reconnect.',
     },
     maintenance: {
-      title: 'AmberPay is undergoing maintenance',
+      title: 'AnbarrPay is undergoing maintenance',
       body: 'Money movement is temporarily disabled. We will be back shortly.',
     },
   };

@@ -1,7 +1,7 @@
 # Regulatory Context — Sierra Leone / West Africa
 
 > Status: **context map, not legal advice, not a compliance sign-off.** Nothing
-> in this document claims AmberPay is licensed, regulated, or compliant.
+> in this document claims AnbarrPay is licensed, regulated, or compliant.
 > Verification belongs to a Sierra Leonean lawyer/compliance officer and the
 > Bank of Sierra Leone directly. Every jurisdiction-specific control below
 > remains `REGULATORY_REVIEW_REQUIRED` until a human authority confirms it.
@@ -10,7 +10,7 @@
 
 ### Bank of Sierra Leone (BSL) is the primary regulator
 
-BSL publishes binding rules that touch AmberPay directly:
+BSL publishes binding rules that touch AnbarrPay directly:
 
 - **Guideline for Mobile Money Services** — requires KYC on every mobile-money
   customer, mandates that all customer transactions be traceable, auditable,
@@ -22,7 +22,7 @@ BSL publishes binding rules that touch AmberPay directly:
     never-share-the-PIN warnings (`docs/authentication.md` §5), and the support
     system's complaint records.
   - **Treat this as a floor, not a ceiling.** `REGULATORY_REVIEW_REQUIRED` for
-    how it applies to AmberPay's exact entity structure and product mix.
+    how it applies to AnbarrPay's exact entity structure and product mix.
 
 ### National Payment Switch / instant payments interoperability
 
@@ -32,7 +32,7 @@ banks and two MNOs connected as of February 2025, with a full-integration
 deadline of April 1, 2025 for all banks and mobile money operators.
 
 - **Design consequence:** the rail adapter layer
-  (`docs/providers-webhooks.md`) must assume AmberPay eventually plugs into the
+  (`docs/providers-webhooks.md`) must assume AnbarrPay eventually plugs into the
   national switch, not only bilateral provider APIs. The adapter interface
   (create payment / status / payout / refund / verify webhook / reconcile /
   health) is the seam a switch adapter will implement.
@@ -61,7 +61,7 @@ commissioning a national FinTech strategy and regulatory policy framework
 (Ministry of Finance RFP, Sept 17, 2025). There is **no single finalized fintech
 licensing regime yet**.
 
-- **Practical consequence:** AmberPay's launch path likely runs through
+- **Practical consequence:** AnbarrPay's launch path likely runs through
   **partnering with an already-licensed bank or mobile money operator** rather
   than obtaining a standalone e-money license on day one.
 - `REGULATORY_REVIEW_REQUIRED`: confirm the viable launch paths with BSL

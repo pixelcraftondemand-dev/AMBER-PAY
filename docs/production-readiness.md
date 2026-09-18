@@ -1,9 +1,9 @@
-# AMBER PAY — Production-Readiness Gate
+# ANBARR PAY — Production-Readiness Gate
 
 Status key: ✅ **implemented + verified** · 🔶 **designed, not yet built** ·
 ⏳ **built but gap remains** · ⛔ **not started** · 🛑 **go-live blocker**.
 
-**Nothing in this document is a claim that AMBER PAY is licensed, regulated,
+**Nothing in this document is a claim that ANBARR PAY is licensed, regulated,
 compliant, or production-ready.** Those claims can only be made after
 verification by the appropriate humans and authorities.
 
@@ -107,5 +107,5 @@ Maintained in `docs/kyc-aml.md` §3 (A1–A11) plus the jurisdiction register in
 - R8 National Payment Switch integration requirements
 
 **Gate rule:** any item marked 🛑 or listed above must be cleared by the
-appropriate humans and authorities before AMBER PAY handles real customer
+appropriate humans and authorities before ANBARR PAY handles real customer
 money — none of it can be cleared by code or by this document.

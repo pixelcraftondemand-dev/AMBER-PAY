@@ -1,4 +1,4 @@
-# AMBER PAY — Security Controls Matrix & Audit Design
+# ANBARR PAY — Security Controls Matrix & Audit Design
 
 ## 1. Security controls matrix
 
@@ -70,8 +70,8 @@ build) · **planned** (deferred/flagged).
 ## 4. Audit logging design (§31)
 
 New `app.audit_log` table (lands with the Java core build), append-only by
-convention and enforced by DB role (`amber_app` may only INSERT; a dedicated
-`amber_audit_reader` role can read; nobody can UPDATE/DELETE except a
+convention and enforced by DB role (`anbarr_app` may only INSERT; a dedicated
+`anbarr_audit_reader` role can read; nobody can UPDATE/DELETE except a
 break-glass path that itself logs):
 
 | Column | Meaning |

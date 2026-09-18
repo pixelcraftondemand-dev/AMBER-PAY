@@ -1,4 +1,4 @@
-# AMBER PAY — UX & Click-by-Click Specification (React)
+# ANBARR PAY — UX & Click-by-Click Specification (React)
 
 Frontend: **React (TypeScript, Vite)** SPA — static bundle on CDN, thin view
 layer only (`docs/architecture.md` "Frontend client"). Design language:
@@ -176,7 +176,7 @@ remaining journeys follow it and are completed as their features build.
 
 - Checkout page (`/checkout/:id`) shows **verified merchant name, amount,
   currency, fee, total** before any authorization (§45).
-- QR codes resolve to **verified** AmberPay payment requests: merchant name,
+- QR codes resolve to **verified** AnbarrPay payment requests: merchant name,
   amount, currency, reference, expiry; amount tampering, expired-request
   reuse, and unauthorized merchant substitution are prevented server-side
   (§46).

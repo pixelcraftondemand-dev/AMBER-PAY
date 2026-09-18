@@ -1,4 +1,4 @@
-# AMBER PAY — KYC & AML/Compliance Architecture
+# ANBARR PAY — KYC & AML/Compliance Architecture
 
 Owned by the Java Core API (`app` schema). All jurisdiction-specific
 requirements are marked `REGULATORY_REVIEW_REQUIRED` and are **hard go-live

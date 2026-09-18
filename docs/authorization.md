@@ -1,4 +1,4 @@
-# AMBER PAY — Authorization / RBAC Matrix
+# ANBARR PAY — Authorization / RBAC Matrix
 
 Authorization is **always enforced server-side** (Core API + Ledger Service).
 Role checks in the React client are UX affordances only — never a security
@@ -77,8 +77,8 @@ references — no open-ended browsing of customer data).
   platform roles) require a second approver; never self-grantable.
 - **Merchant ↔ customer separation**: merchants see only their own checkouts
   and settlement; customers see only their own wallets/transactions.
-- **Ledger service**: `amber_ledger` DB role owns `ledger` schema;
-  `amber_app` has no write access to it (enforced by DB privileges, not
+- **Ledger service**: `anbarr_ledger` DB role owns `ledger` schema;
+  `anbarr_app` has no write access to it (enforced by DB privileges, not
   convention — `docs/architecture.md` §3). gRPC calls carry service identity
   (mTLS/shared secret) so only the Core API can invoke ledger operations.
 

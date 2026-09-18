@@ -1,10 +1,10 @@
 > [!IMPORTANT]
 > This repository currently contains the ledger service only. The Core API (auth, KYC, fraud, provider rails, webhook dispatch, transaction state machine) does not exist yet — see [docs/architecture.md](docs/architecture.md). The web client cannot complete a real request without it.
 
-# Amber Pay — Ledger Service (Rust)
+# Anbarr Pay — Ledger Service (Rust)
 
-The double-entry ledger engine for **AMBER PAY** (Sierra Leone; SLE primary, USD
-secondary). This crate (`amber-ledger`) is the correctness-critical money path:
+The double-entry ledger engine for **ANBARR PAY** (Sierra Leone; SLE primary, USD
+secondary). This crate (`anbarr-ledger`) is the correctness-critical money path:
 journal posting, holds, idempotency, derived balances, fee math, and rail
 reconciliation. Only this service ever writes to the ledger tables — enforced
 with separate database roles, not convention.
@@ -23,7 +23,7 @@ See [docs/repo-scope.md](docs/repo-scope.md) for the current implemented vs desi
 
 ```
 Cargo.toml                workspace root
-ledger/                   the amber-ledger crate
+ledger/                   the anbarr-ledger crate
   src/engine.rs           posting engine: journals, holds, reversals/refunds, idempotency, funds rule
   src/balances.rs         derived balances (available / held / total), snapshots, audit
   src/money.rs            integer minor units, banker's-rounding fee math
@@ -38,7 +38,7 @@ docs/                     architecture, API surface, and schema proposals
 
 Design and API proposals live in [`docs/architecture.md`](docs/architecture.md),
 [`docs/api.md`](docs/api.md), and [`docs/schema.md`](docs/schema.md). The
-full set of AmberPay checklist deliverables (threat model, state machine,
+full set of AnbarrPay checklist deliverables (threat model, state machine,
 authentication, RBAC, security controls, fraud, KYC/AML, providers/webhooks,
 DR, testing, UX/click-by-click, production-readiness gate) is indexed in
 [`docs/README.md`](docs/README.md). The frontend is a **React (TypeScript,
@@ -60,7 +60,7 @@ docker compose up -d
 cargo test
 ```
 
-The tests use `postgres://amber:amber_dev@localhost:5433/amber` by default;
+The tests use `postgres://anbarr:anbarr_dev@localhost:5433/anbarr` by default;
 override with `DATABASE_URL` (see below). Each test binary runs in its own
 Postgres **schema** (`test_<binary>` via `search_path`), so the parallel
 binaries never step on each other's shared singleton accounts
@@ -82,7 +82,7 @@ The SPA is a thin view layer only (no financial logic, no secrets) — see
 
 | Variable      | Required | Default (dev)                                                        | Description                                  |
 | ------------- | -------- | -------------------------------------------------------------------- | -------------------------------------------- |
-| `DATABASE_URL`| dev-only | `postgres://amber:amber_dev@localhost:5433/amber?sslmode=disable`    | Postgres connection string (migrations + tests). In CI this points at the disposable `postgres:16` service container. |
+| `DATABASE_URL`| dev-only | `postgres://anbarr:anbarr_dev@localhost:5433/anbarr?sslmode=disable`    | Postgres connection string (migrations + tests). In CI this points at the disposable `postgres:16` service container. |
 
 Placeholders only — no real credentials are ever committed. Production
 credentials arrive via the deployment platform (AWS Secrets Manager / SSM) when

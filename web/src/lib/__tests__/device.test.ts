@@ -26,7 +26,7 @@ describe('device identity', () => {
     const first = getOrCreateDeviceId();
     const second = getOrCreateDeviceId();
     expect(first).toBe(second);
-    expect(localStorage.getItem('amberpay.device_id')).toBe(first);
+    expect(localStorage.getItem('anbarrpay.device_id')).toBe(first);
   });
 
   it('serializes the descriptor deterministically with ordered fields', () => {

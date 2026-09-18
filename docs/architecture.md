@@ -1,4 +1,4 @@
-# AMBER PAY — System Architecture Proposal
+# ANBARR PAY — System Architecture Proposal
 
 Version: v0.1 (proposed, awaiting confirmation)
 Scope: Sierra Leone only. Currency: SLE (primary), USD (secondary).
@@ -131,10 +131,10 @@ Hard rules for the React client (enforced in review, not just convention):
 
 Single PostgreSQL instance, two schemas, two database roles:
 
-- `ledger` schema — tables `accounts`, `journals`, `entries`, `holds`, `idempotency_keys`. **Only the Ledger Service can write here** (it connects as the `amber_ledger` role which owns the schema).
-- `app` schema — users, merchants, agents, KYC, checkouts, transfers, topups, cash movements, rail transactions, webhooks, notifications, fraud, reconciliation. Owned by the Core API Service (`amber_app` role).
+- `ledger` schema — tables `accounts`, `journals`, `entries`, `holds`, `idempotency_keys`. **Only the Ledger Service can write here** (it connects as the `anbarr_ledger` role which owns the schema).
+- `app` schema — users, merchants, agents, KYC, checkouts, transfers, topups, cash movements, rail transactions, webhooks, notifications, fraud, reconciliation. Owned by the Core API Service (`anbarr_app` role).
 
-The `amber_app` role has **no DML privileges** on the `ledger` schema. If the Java service ever needs ledger data, it goes through gRPC (or read-only views we grant deliberately). This is the enforceable version of the "ledger engine is the only writer" rule.
+The `anbarr_app` role has **no DML privileges** on the `ledger` schema. If the Java service ever needs ledger data, it goes through gRPC (or read-only views we grant deliberately). This is the enforceable version of the "ledger engine is the only writer" rule.
 
 An **outbox** table (`ledger.ledger_events`) is written by the Ledger Service inside the same transaction as each journal. The Java service consumes it (polling or `LISTEN/NOTIFY`) to drive webhooks, notifications, and fraud scoring. This gives transactional reliability without two-phase commit: the event either exists with its journal or not at all.
 
@@ -260,8 +260,8 @@ service Ledger {
 
 The following are places where I recommend something different from, or more specific than, the brief. **None are implemented yet.**
 
-- **F1 — Cards/3DS requires a PSP.** 3DS liability shift is a network/acquirer mechanism; AMBER PAY cannot implement 3DS directly against Visa/Mastercard in Sierra Leone without becoming an acquirer. We must integrate a card PSP (e.g. Stripe, Paystack, Flutterwave, or a local acquirer). **Recommendation:** defer card integration until the wallet/mobile-money core is live, then choose the PSP via structured research (Gravity Index) with the regulatory context (see F2).
-- **F2 — Custodial wallets need licensing & segregated funds.** Holding customer balances makes AMBER PAY an e-money/payments institution in Sierra Leone; this requires Bank of Sierra Leone licensing and, prudentially, segregated trust/escrow bank accounts for customer funds, with agent floats backed separately. **Not a code blocker for building, but a hard go-live gate.** I'd flag it now so the ledger design (internal `rail_bridge` and escrow accounts) already supports segregation.
+- **F1 — Cards/3DS requires a PSP.** 3DS liability shift is a network/acquirer mechanism; ANBARR PAY cannot implement 3DS directly against Visa/Mastercard in Sierra Leone without becoming an acquirer. We must integrate a card PSP (e.g. Stripe, Paystack, Flutterwave, or a local acquirer). **Recommendation:** defer card integration until the wallet/mobile-money core is live, then choose the PSP via structured research (Gravity Index) with the regulatory context (see F2).
+- **F2 — Custodial wallets need licensing & segregated funds.** Holding customer balances makes ANBARR PAY an e-money/payments institution in Sierra Leone; this requires Bank of Sierra Leone licensing and, prudentially, segregated trust/escrow bank accounts for customer funds, with agent floats backed separately. **Not a code blocker for building, but a hard go-live gate.** I'd flag it now so the ledger design (internal `rail_bridge` and escrow accounts) already supports segregation.
 - **F3 — Fee incidence (confirmed): the 0.5% platform fee is charged to the paying party** per transaction (Monime-style), recorded as its own journal leg, with the incidence per transaction type configurable via `fee_configs.charged_to` (`payer` | `merchant`). Remaining open detail: rounding (banker's rounding as default) and the dust-transaction floor — pure 0.5% stands for now, but `fee_configs.min_amount_minor` is ready if a minimum fee is ever needed (agents doing many tiny cash-ins could otherwise arbitrage commission).
 - **F4 — "Single balance per wallet" is insufficient as a UI concept.** The brief says double-entry, which we do; but wallets need `available / held / total` exposed, and holds expire — so the API exposes all three.
 - **F5 — Rails don't have reliable webhooks.** Plan for polling + reconciliation as the source of truth (see §6.1), even where a rail offers callbacks.

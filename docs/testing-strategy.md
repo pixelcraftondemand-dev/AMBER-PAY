@@ -1,4 +1,4 @@
-# AMBER PAY — Testing Strategy
+# ANBARR PAY — Testing Strategy
 
 Three layers, mirroring the architecture: **ledger** (Rust, correctness
 critical), **core API** (Java, domain/integration), **client** (React, UX/E2E).

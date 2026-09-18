@@ -1,4 +1,4 @@
-# AMBER PAY — Transaction State Machine & Idempotency
+# ANBARR PAY — Transaction State Machine & Idempotency
 
 Three layers of state, owned by different components:
 

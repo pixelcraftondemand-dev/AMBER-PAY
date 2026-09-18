@@ -1,4 +1,4 @@
-# AmberPay Design System (master prompt §13)
+# AnbarrPay Design System (master prompt §13)
 
 > Buildable specification, not a mockup description. Implemented in
 > `web/src/styles.css` and `web/src/components/StatusPill.tsx`. Same weight as

@@ -201,7 +201,7 @@ export function TransactionDetail() {
       </div>
 
       <p className="faint" style={{ fontSize: '.72rem', marginTop: 10, lineHeight: 1.5 }}>
-        Everything on this receipt comes from AmberPay's ledger and provider records. The original
+        Everything on this receipt comes from AnbarrPay's ledger and provider records. The original
         financial record is never edited — refunds and reversals are new events.
       </p>
 

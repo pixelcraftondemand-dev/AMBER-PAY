@@ -81,7 +81,7 @@ export function SendMoney() {
           </p>
         )}
         <p className="faint" style={{ fontSize: '.75rem', marginTop: 10 }}>
-          The recipient must be a registered AmberPay account.
+          The recipient must be a registered AnbarrPay account.
         </p>
         <div style={{ marginTop: 'auto', paddingBottom: 16, paddingTop: 12 }}>
           <button
@@ -131,7 +131,7 @@ export function SendMoney() {
             </div>
             <div className="breakdown-row">
               <span className="muted">Fee &amp; tax</span>
-              <span className="muted">Confirmed by AmberPay when you authorize</span>
+              <span className="muted">Confirmed by AnbarrPay when you authorize</span>
             </div>
           </div>
           <label style={{ margin: '12px 0 0' }}>
@@ -179,7 +179,7 @@ export function SendMoney() {
           <h2 style={{ margin: 0 }}>Transfer pending</h2>
           <p className="muted" style={{ fontSize: '.85rem', margin: 0 }}>
             {formatMinorUnits(submitState.amountMinor, currency)} to {submitState.recipient} is on
-            its way. The connection dropped before AmberPay could confirm it — it has not failed.
+            its way. The connection dropped before AnbarrPay could confirm it — it has not failed.
           </p>
           <span className="pill pill-pending pill-sm">PENDING</span>
           <button
@@ -318,7 +318,7 @@ export function SendMoney() {
           </div>
           <div className="review-row">
             <span className="rv-label muted">Fee</span>
-            <span className="rv-value muted">Calculated by AmberPay at authorization</span>
+            <span className="rv-value muted">Calculated by AnbarrPay at authorization</span>
           </div>
           {note.trim() && (
             <div className="review-row">

@@ -75,7 +75,7 @@ describe('SendMoney — amount step', () => {
     // 4,5,0,0 → 4500 minor units → "45" in the display (minor ÷ 100).
     expect(document.querySelector('.amount-display .num')).toHaveTextContent('45');
     // §13.6: fee is never invented client-side.
-    expect(screen.getByText(/confirmed by amberpay/i)).toBeInTheDocument();
+    expect(screen.getByText(/confirmed by anbarrpay/i)).toBeInTheDocument();
 
     // Backspace removes a digit.
     await user.click(screen.getByRole('button', { name: 'Delete' }));

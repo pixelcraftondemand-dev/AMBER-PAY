@@ -34,18 +34,18 @@ jobs:
     name: check + tests
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: postgres://amber:amber_dev@localhost:5432/amber?sslmode=disable
+      DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: amber
-          POSTGRES_PASSWORD: amber_dev
-          POSTGRES_DB: amber
+          POSTGRES_USER: anbarr
+          POSTGRES_PASSWORD: anbarr_dev
+          POSTGRES_DB: anbarr
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U amber -d amber"
+          --health-cmd "pg_isready -U anbarr -d anbarr"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -80,18 +80,18 @@ jobs:
     name: coverage (core modules >= 85%)
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: postgres://amber:amber_dev@localhost:5432/amber?sslmode=disable
+      DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: amber
-          POSTGRES_PASSWORD: amber_dev
-          POSTGRES_DB: amber
+          POSTGRES_USER: anbarr
+          POSTGRES_PASSWORD: anbarr_dev
+          POSTGRES_DB: anbarr
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U amber -d amber"
+          --health-cmd "pg_isready -U anbarr -d anbarr"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10

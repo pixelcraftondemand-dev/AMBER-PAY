@@ -1,6 +1,6 @@
-# AMBER PAY — API Surface Proposal
+# ANBARR PAY — API Surface Proposal
 
-- **External API**: REST over HTTPS, JSON, versioned `/v1` (e.g. `https://api.amberpay.sl/v1`).
+- **External API**: REST over HTTPS, JSON, versioned `/v1` (e.g. `https://api.anbarrpay.sl/v1`).
 - **Auth**: `Authorization: Bearer <access_token>` (user/session) or `X-API-Key` (merchant server-to-server). PIN verification issues a short-lived (e.g. 2-minute) `pin_token` used on transaction-confirm endpoints.
 - **Idempotency**: every `POST` accepts `Idempotency-Key` header; duplicates replay the original response (204/200 with cached body).
 - **Errors**: RFC 7807-style problem+json: `{ "error": { "code", "message", "field?", "request_id" } }`. HTTP codes: 400 validation, 401 auth, 403 forbidden, 404, 409 conflict/idempotency mismatch, 422 insufficient funds/hold expiry, 429 rate limited (`Retry-After`).
@@ -112,7 +112,7 @@ Merchant authenticates with `X-API-Key`; buyer is the customer.
 
 ## 11. Outbound Webhook Events (to merchants)
 
-Delivered to `merchants.webhook_url`, signed `X-Amber-Signature: sha256=HMAC(webhook_secret, raw_body)`, retried with exponential backoff + jitter (e.g. 1m → 2m → 4m … max 10 attempts, then dead-letter).
+Delivered to `merchants.webhook_url`, signed `X-Anbarr-Signature: sha256=HMAC(webhook_secret, raw_body)`, retried with exponential backoff + jitter (e.g. 1m → 2m → 4m … max 10 attempts, then dead-letter).
 
 | Event | Trigger |
 |---|---|

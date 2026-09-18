@@ -1,20 +1,20 @@
 services:
   postgres:
     image: postgres:16
-    container_name: amber-postgres
+    container_name: anbarr-postgres
     environment:
-      POSTGRES_USER: amber
-      POSTGRES_PASSWORD: amber_dev
-      POSTGRES_DB: amber
+      POSTGRES_USER: anbarr
+      POSTGRES_PASSWORD: anbarr_dev
+      POSTGRES_DB: anbarr
     ports:
       - "5433:5432"   # 5432 is taken by an existing local Postgres container
     volumes:
-      - amber_pgdata:/var/lib/postgresql/data
+      - anbarr_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U amber -d amber"]
+      test: ["CMD-SHELL", "pg_isready -U anbarr -d anbarr"]
       interval: 5s
       timeout: 5s
       retries: 10
 
 volumes:
-  amber_pgdata:
+  anbarr_pgdata:

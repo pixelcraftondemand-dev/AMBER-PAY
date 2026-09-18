@@ -1,9 +1,9 @@
 {
-  "name": "amber-pay-web",
+  "name": "anbarr-pay-web",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "AMBER PAY web client — React (TypeScript, Vite) SPA. Thin view layer only; all financial truth comes from the Core API.",
+  "description": "ANBARR PAY web client — React (TypeScript, Vite) SPA. Thin view layer only; all financial truth comes from the Core API.",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",

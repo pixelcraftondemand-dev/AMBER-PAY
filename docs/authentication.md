@@ -1,4 +1,4 @@
-# AMBER PAY — Authentication & Session Design
+# ANBARR PAY — Authentication & Session Design
 
 Owned by the Java Core API (`app` schema); the React SPA is the primary
 client. Rules that are absolute:
@@ -222,9 +222,9 @@ Client half: `web/src/lib/device.ts` + `web/src/lib/deviceTrust.ts`.
 
 | Element | Mechanism |
 |---|---|
-| Device identity | Stable UUID minted per installation (`amberpay.device_id` in localStorage) |
+| Device identity | Stable UUID minted per installation (`anbarrpay.device_id` in localStorage) |
 | Device fingerprint | SHA-256 over a descriptor: UA, platform, languages, timezone, screen×DPR, color depth, CPU count, device memory, touch points, app version — descriptor never leaves the device, only the hash |
-| Binding record | `(user_id, device_id, fingerprint, bound_at)` written to `amberpay.device_binding` **only after** successful OTP verification |
+| Binding record | `(user_id, device_id, fingerprint, bound_at)` written to `anbarrpay.device_binding` **only after** successful OTP verification |
 | Verification | On every app load and every auth-state change: live fingerprint + device id compared to the binding |
 | Violation | Session signed out locally (`signOut({ scope: 'local' })`), binding cleared, Security centre shows the mismatch — never silently ignored |
 | Untrusted devices | Sessions that predate binding or whose binding write failed are treated as unbound → forced re-verification (strict mode leaves no "grace" session) |

@@ -1,6 +1,6 @@
-# AMBER PAY — Database Schema Proposal
+# ANBARR PAY — Database Schema Proposal
 
-PostgreSQL 15+. Two schemas with separate DB roles (`amber_ledger` owns `ledger`; `amber_app` owns `app`). The app role has **no write access** to `ledger`.
+PostgreSQL 15+. Two schemas with separate DB roles (`anbarr_ledger` owns `ledger`; `anbarr_app` owns `app`). The app role has **no write access** to `ledger`.
 
 Conventions:
 - `UUID` primary keys (`gen_random_uuid()`).
@@ -452,7 +452,7 @@ CREATE TABLE app.fx_rates (                 -- future multi-currency cross trade
 
 ## 3. Key integrity notes
 
-- **Ledger isolation**: `amber_app` cannot write to `ledger.*` — enforced by DB privileges, not convention.
+- **Ledger isolation**: `anbarr_app` cannot write to `ledger.*` — enforced by DB privileges, not convention.
 - **Immutability**: `ledger.entries` has no UPDATE/DELETE path in the codebase; corrections are new journals (`reversal`/`adjustment`) referencing the original via `reference`.
 - **Derived balances**: no stored balances anywhere. The engine validates by computing balances from `entries` under the account row lock (lock → compute → validate → post); the `wallet_snapshots` read model is rebuilt from `entries` only, and `AuditAccounts` verifies snapshot == recomputation nightly.
 - **Deadlock prevention**: account rows locked in canonical (sorted) order.

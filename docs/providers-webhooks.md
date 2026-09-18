@@ -1,8 +1,8 @@
-# AMBER PAY — Provider Abstraction & Webhook Architecture
+# ANBARR PAY — Provider Abstraction & Webhook Architecture
 
 ## 1. Payment provider abstraction (§20)
 
-A single adapter interface so AMBER PAY is never tightly coupled to one rail
+A single adapter interface so ANBARR PAY is never tightly coupled to one rail
 (Orange Money first, then Afrimoney, bank transfer, card PSP, per
 `docs/architecture.md` §10). Adapters live in the Java Core API; the ledger
 service talks to no provider directly.
@@ -53,7 +53,7 @@ successful callback, health probe result. Degraded rails trip feature flags
 
 ## 2. Webhook architecture (§19)
 
-### 2.1 Inbound (provider → AMBER PAY)
+### 2.1 Inbound (provider → ANBARR PAY)
 
 `POST /v1/rails/{rail}/callbacks` (public but per-rail authenticated):
 
@@ -86,10 +86,10 @@ successful callback, health probe result. Degraded rails trip feature flags
 (F5). A forged or lost callback therefore cannot silently move or strand
 money.
 
-### 2.2 Outbound (AMBER PAY → merchant/business)
+### 2.2 Outbound (ANBARR PAY → merchant/business)
 
 Delivered to `merchants.webhook_url`, signed
-`X-Amber-Signature: sha256=HMAC(webhook_secret, raw_body)`, retried with
+`X-Anbarr-Signature: sha256=HMAC(webhook_secret, raw_body)`, retried with
 exponential backoff + jitter (1m → 2m → 4m … max 10 attempts, then
 dead-letter). Delivery log in `app.webhook_deliveries` (schema exists).
 Events: `checkout.created/succeeded/failed/expired/refunded`,

@@ -173,7 +173,7 @@ export function Topup() {
           </div>
           <div className="review-row">
             <span className="rv-label muted">Fee</span>
-            <span className="rv-value muted">Confirmed by AmberPay at authorization</span>
+            <span className="rv-value muted">Confirmed by AnbarrPay at authorization</span>
           </div>
         </div>
         <p className="faint" style={{ fontSize: '.75rem', marginTop: 12, lineHeight: 1.5 }}>

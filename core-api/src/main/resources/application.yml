@@ -3,12 +3,12 @@ server:
 
 spring:
   application:
-    name: amber-core-api
+    name: anbarr-core-api
 
 ledger:
   grpc:
     address: ${LEDGER_GRPC_ADDR:127.0.0.1:50051}
-    token: ${LEDGER_GRPC_TOKEN:amberpay-internal-dev}
+    token: ${LEDGER_GRPC_TOKEN:anbarrpay-internal-dev}
 
 management:
   endpoints:

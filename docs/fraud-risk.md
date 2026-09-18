@@ -1,4 +1,4 @@
-# AMBER PAY — Fraud & Risk Engine Design
+# ANBARR PAY — Fraud & Risk Engine Design
 
 Owned by the Java Core API (`app` schema: `fraud_rule_hits`, `velocity_limits`,
 plus planned `risk_decisions`, `fraud_cases`, `account_freezes`). The ledger is

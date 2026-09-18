@@ -9,9 +9,9 @@
 //! - `LEDGER_GRPC_TOKEN` — shared secret callers must present as
 //!   `x-ledger-token`; deploy from the secrets manager. The process exits if
 //!   this value is missing so startup fails closed.
-use amber_ledger::db;
-use amber_ledger::engine::LedgerEngine;
-use amber_ledger::grpc::LedgerGrpc;
+use anbarr_ledger::db;
+use anbarr_ledger::engine::LedgerEngine;
+use anbarr_ledger::grpc::LedgerGrpc;
 use tonic::transport::Server;
 
 fn grpc_token_from_env() -> anyhow::Result<String> {
@@ -23,7 +23,7 @@ fn grpc_token_from_env() -> anyhow::Result<String> {
         Ok(_) => Err(anyhow::anyhow!(
             "LEDGER_GRPC_TOKEN is set but empty; the ledger gRPC service refuses to start without a real secret"
         )),
-        Err(_) if app_env == "dev" => Ok("amberpay-internal-dev".to_string()),
+        Err(_) if app_env == "dev" => Ok("anbarrpay-internal-dev".to_string()),
         Err(_) => Err(anyhow::anyhow!(
             "LEDGER_GRPC_TOKEN must be set before starting the ledger gRPC service (or APP_ENV=dev for local-only testing)"
         )),

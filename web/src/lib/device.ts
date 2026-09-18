@@ -72,7 +72,7 @@ function toHex(buf: ArrayBuffer): string {
 
 /** Stable per-device installation identifier (UUID in localStorage). */
 export function getOrCreateDeviceId(): string {
-  const KEY = 'amberpay.device_id';
+  const KEY = 'anbarrpay.device_id';
   try {
     const existing = localStorage.getItem(KEY);
     if (existing) return existing;
