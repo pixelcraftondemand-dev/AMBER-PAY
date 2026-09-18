@@ -15,8 +15,10 @@ permissions:
 
 env:
   REGISTRY: ghcr.io
-  # ghcr.io/<owner>/<repo>/... — lowercase is required by the registry.
-  IMAGE_PREFIX: ghcr.io/${{ github.repository }}
+  # ghcr.io/<owner>/<repo>/... — lowercase is required by the registry, and
+  # GHCR namespace = repo owner (github.repository_owner), so orgs and users
+  # both work without case surprises.
+  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/amberpay
 
 jobs:
   build-push:

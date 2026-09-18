@@ -20,6 +20,7 @@ workflows, both least-privilege:
 | `docker-validate` | builds all three Dockerfiles (no push) | images build on every PR |
 | `coverage` | `cargo llvm-cov` with line-coverage floor + core-module bar (≥85%) | coverage regressions |
 | `security` | `cargo audit` (High/Critical), gitleaks full-history scan | no known CVEs / leaked secrets |
+| `smoke-test` | builds all three images, boots `docker-compose.prod.yml` with `--wait`, then probes `web /healthz`, `core-api /actuator/health` through nginx, and does a real register + login round-trip | stack actually serves traffic (pushes to main + after Deploy via `workflow_run`) |
 
 Design notes:
 

@@ -1,6 +1,7 @@
 # Production-shaped deployment for local/staging verification.
 # Images are built by CI (deploy.yml) and pulled by digest; the same file
 # serves as the reference topology: web (nginx) → core-api → ledger → postgres.
+# CI's smoke-test job overrides the image names to use locally built tags.
 #
 #   docker compose -f docker-compose.prod.yml up -d
 
@@ -21,7 +22,7 @@ services:
     restart: unless-stopped
 
   ledger:
-    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-ledger:${LEDGER_TAG:-latest}
+    image: ${LEDGER_IMAGE:-ghcr.io/anbarr/amberpay/anbarr-ledger:latest}
     environment:
       # APP_ENV is deliberately NOT set: the ledger refuses to start without a
       # real LEDGER_GRPC_TOKEN outside local dev (fails closed).
@@ -36,7 +37,7 @@ services:
     restart: unless-stopped
 
   core-api:
-    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-core-api:${CORE_API_TAG:-latest}
+    image: ${CORE_API_IMAGE:-ghcr.io/anbarr/amberpay/anbarr-core-api:latest}
     environment:
       LEDGER_GRPC_ADDRESS: ledger:50051
       LEDGER_GRPC_TOKEN: ${LEDGER_GRPC_TOKEN:?set LEDGER_GRPC_TOKEN}
@@ -49,7 +50,7 @@ services:
     restart: unless-stopped
 
   web:
-    image: ghcr.io/${GITHUB_REPOSITORY:-anbarr/amberpay}/anbarr-web:${WEB_TAG:-latest}
+    image: ${WEB_IMAGE:-ghcr.io/anbarr/amberpay/anbarr-web:latest}
     depends_on:
       - core-api
     ports:

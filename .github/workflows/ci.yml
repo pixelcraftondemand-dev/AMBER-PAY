@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Re-run the smoke test against the deployed images after Deploy completes.
+  workflow_run:
+    workflows: [Deploy]
+    types: [completed]
+    branches: [main]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -195,3 +200,73 @@ jobs:
       - uses: taiki-e/install-action@gitleaks
       - name: gitleaks — full git history
         run: gitleaks git --exit-code --redact --log-opts="--all --full-history" .
+
+  # Stage 7: end-to-end smoke test. Boots the full production topology with
+  # locally built images and proves the wiring: nginx serves the SPA and
+  # proxies /v1, core-api is healthy, and a real register+login round-trips
+  # through the stack. Runs on pushes to main, and again after Deploy via
+  # workflow_run; skipped on PRs (no pushes, no registry needed).
+  smoke-test:
+    name: compose smoke test
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' || github.event_name == 'workflow_run'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build images locally for the smoke stack
+        uses: docker/bake-action@v5
+        with:
+          files: docker-bake.hcl
+          set: |
+            ledger.tags=anbarr-ledger:smoke
+            core-api.tags=anbarr-core-api:smoke
+            web.tags=anbarr-web:smoke
+
+      - name: Boot the stack
+        env:
+          LEDGER_IMAGE: anbarr-ledger:smoke
+          CORE_API_IMAGE: anbarr-core-api:smoke
+          WEB_IMAGE: anbarr-web:smoke
+          POSTGRES_USER: smoke
+          POSTGRES_PASSWORD: smoke-pw
+          POSTGRES_DB: smoke
+          LEDGER_GRPC_TOKEN: smoke-dev-token
+        run: |
+          docker compose -f docker-compose.prod.yml up -d --wait
+          docker compose -f docker-compose.prod.yml ps
+
+      - name: "Smoke: web /healthz through nginx"
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/healthz || true)
+            [ "$code" = "200" ] && echo "healthz OK" && exit 0
+            sleep 2
+          done
+          echo "healthz never returned 200; dumping logs"; docker compose -f docker-compose.prod.yml logs --tail=50; exit 1
+
+      - name: "Smoke: core-api actuator through nginx"
+        run: |
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/actuator/health || true)
+            [ "$code" = "200" ] && echo "actuator OK" && exit 0
+            sleep 2
+          done
+          echo "actuator never returned 200; dumping logs"; docker compose -f docker-compose.prod.yml logs --tail=50; exit 1
+
+      - name: "Smoke: register + login round-trip"
+        run: |
+          EMAIL="smoke-$(date +%s)@anbarr.sl"
+          R=$(curl -s -X POST http://127.0.0.1:80/v1/auth/register \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"phone\":\"+23230000099\",\"full_name\":\"Smoke User\",\"password\":\"smoke-password-123\",\"pin\":\"9999\"}")
+          echo "$R" | grep -q '"wallet"' || { echo "register failed: $R"; docker compose -f docker-compose.prod.yml logs --tail=50; exit 1; }
+          L=$(curl -s -X POST http://127.0.0.1:80/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$EMAIL\",\"password\":\"smoke-password-123\"}")
+          echo "$L" | grep -q '"access_token"' || { echo "login failed: $L"; exit 1; }
+          echo "register + login OK"
+
+      - name: Teardown
+        if: always()
+        run: docker compose -f docker-compose.prod.yml down -v
