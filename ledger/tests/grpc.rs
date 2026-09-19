@@ -265,9 +265,7 @@ async fn grpc_rejects_legacy_default_token_when_env_missing() {
         .post_transfer(req)
         .await
         .expect_err("legacy default token should be rejected when env secret is unset");
-    assert!(
-        err.message().contains("ledger token") || err.message().contains("unauthenticated")
-    );
+    assert!(err.message().contains("ledger token") || err.message().contains("unauthenticated"));
 
     if let Some(token) = previous {
         std::env::set_var("LEDGER_GRPC_TOKEN", token);
