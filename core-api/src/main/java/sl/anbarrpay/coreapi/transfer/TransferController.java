@@ -62,15 +62,20 @@ public class TransferController {
             idempotencyKey.trim()
         );
 
-        return ResponseEntity.ok(Map.of(
-            "id", result.id(),
-            "status", result.status(),
-            "state", result.state(),
-            "journal_id", result.journalId(),
-            "fee_minor", result.feeMinor(),
-            "tax_minor", result.taxMinor(),
-            "total_minor", result.totalMinor()
-        ));
+        // journal_id is present ONLY when the ledger confirmed the posting;
+        // for pending/unknown transfers the field is omitted (never null in a
+        // response body, never a fabricated value).
+        java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("id", result.id());
+        body.put("status", result.status());
+        body.put("state", result.state());
+        if (result.journalId() != null) {
+            body.put("journal_id", result.journalId());
+        }
+        body.put("fee_minor", result.feeMinor());
+        body.put("tax_minor", result.taxMinor());
+        body.put("total_minor", result.totalMinor());
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/transfers/{id}")
@@ -84,15 +89,17 @@ public class TransferController {
             .filter(transfer -> userId.equals(transfer.payerUserId()) || userId.equals(transfer.payeeUserId()))
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Transfer not found."));
 
-        return ResponseEntity.ok(Map.of(
-            "id", result.id(),
-            "status", result.status(),
-            "state", result.state(),
-            "journal_id", result.journalId(),
-            "fee_minor", result.feeMinor(),
-            "tax_minor", result.taxMinor(),
-            "total_minor", result.totalMinor()
-        ));
+        java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("id", result.id());
+        body.put("status", result.status());
+        body.put("state", result.state());
+        if (result.journalId() != null) {
+            body.put("journal_id", result.journalId());
+        }
+        body.put("fee_minor", result.feeMinor());
+        body.put("tax_minor", result.taxMinor());
+        body.put("total_minor", result.totalMinor());
+        return ResponseEntity.ok(body);
     }
 
     public record TransferRequest(

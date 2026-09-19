@@ -5,6 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -12,12 +13,27 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 
+/** Registration/login/refresh/Me/PIN flows against the seeded demo user. */
 @SpringBootTest
 @AutoConfigureMockMvc
 class AuthControllerTest {
 
+    /** PIN satisfying the store's format + weakness rules. */
+    static final String TEST_PIN = "975310";
+
     @Autowired
     private MockMvc mockMvc;
+
+    @BeforeEach
+    void seedDemoUserPin(@Autowired AuthUserStore authUserStore,
+            @Autowired TransactionPinStore pinStore) {
+        authUserStore.findByEmail("user@example.com")
+            .ifPresent(user -> {
+                if (!pinStore.hasPin(user.id())) {
+                    pinStore.setPin(user.id(), TEST_PIN);
+                }
+            });
+    }
 
     @Test
     void loginEndpointReturnsTokens() throws Exception {
@@ -34,7 +50,7 @@ class AuthControllerTest {
         // Unauthenticated PIN verification must not be possible.
         mockMvc.perform(post("/v1/auth/pin/verify")
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"pin\":\"1234\"}"))
+                .content("{\"pin\":\"" + TEST_PIN + "\"}"))
             .andExpect(status().isUnauthorized());
 
         String accessToken = loginAccessToken("user@example.com", "secret-seed-demo-pass");
@@ -42,7 +58,7 @@ class AuthControllerTest {
         mockMvc.perform(post("/v1/auth/pin/verify")
                 .header("Authorization", "Bearer " + accessToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"pin\":\"1234\"}"))
+                .content("{\"pin\":\"" + TEST_PIN + "\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.pin_token").exists());
     }
@@ -68,17 +84,6 @@ class AuthControllerTest {
             .andExpect(status().isConflict());
     }
 
-    private String loginAccessToken(String email, String password) throws Exception {
-        String json = mockMvc.perform(post("/v1/auth/login")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-        return json.replaceAll(".*\"access_token\":\\s*\"([^\"]+)\".*", "$1");
-    }
-
     @Test
     void registerCreatesUserAndLedgerWallet() throws Exception {
         mockMvc.perform(post("/v1/auth/register")
@@ -96,15 +101,7 @@ class AuthControllerTest {
                 .content("{\"email\":\"tokenuser@example.com\",\"phone\":\"+23230000006\",\"full_name\":\"Token User\",\"password\":\"Password123!\"}"))
             .andExpect(status().isCreated());
 
-        String loginJson = mockMvc.perform(post("/v1/auth/login")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"email\":\"tokenuser@example.com\",\"password\":\"Password123!\"}"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-
-        String accessToken = loginJson.replaceAll(".*\"access_token\":\s*\"([^\"]+)\".*", "$1");
+        String accessToken = loginAccessToken("tokenuser@example.com", "Password123!");
 
         mockMvc.perform(get("/v1/wallets"))
             .andExpect(status().isUnauthorized())
@@ -129,7 +126,7 @@ class AuthControllerTest {
             .getResponse()
             .getContentAsString();
 
-        String refreshToken = loginJson.replaceAll(".*\"refresh_token\":\s*\"([^\"]+)\".*", "$1");
+        String refreshToken = loginJson.replaceAll(".*\"refresh_token\":\\s*\"([^\"]+)\".*", "$1");
 
         mockMvc.perform(post("/v1/auth/refresh")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -155,5 +152,16 @@ class AuthControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.user.email").value("meuser@example.com"))
             .andExpect(jsonPath("$.wallets[0].currency").value("SLE"));
+    }
+
+    private String loginAccessToken(String email, String password) throws Exception {
+        String json = mockMvc.perform(post("/v1/auth/login")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}"))
+            .andExpect(status().isOk())
+            .andReturn()
+            .getResponse()
+            .getContentAsString();
+        return json.replaceAll(".*\"access_token\":\\s*\"([^\"]+)\".*", "$1");
     }
 }

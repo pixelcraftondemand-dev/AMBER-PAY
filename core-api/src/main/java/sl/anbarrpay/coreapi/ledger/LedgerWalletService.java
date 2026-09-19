@@ -22,7 +22,18 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import sl.anbarrpay.coreapi.transaction.TransactionState;
 
+/**
+ * Wallet/transfer domain layer over the ledger gRPC API.
+ *
+ * State honesty (docs/transaction-state-machine.md §4):
+ * - Ledger CONFIRMED → COMPLETED. Statements get entries only then.
+ * - Ledger UNREACHABLE → PENDING with a real state machine record — the
+ *   outcome is genuinely unknown, never reported as completed or failed.
+ * - Ledger explicit failure → FAILED.
+ * - Idempotent-Key replay → the cached original response, byte for byte.
+ */
 @Service
 public class LedgerWalletService {
 
@@ -33,7 +44,11 @@ public class LedgerWalletService {
     private final Map<String, TransferResult> transfersById = new ConcurrentHashMap<>();
     private final Map<String, TopupResult> topupsById = new ConcurrentHashMap<>();
     private final Map<String, List<StatementEntry>> walletStatementsById = new ConcurrentHashMap<>();
+    // Idempotency replay cache: key → transfer/topup id whose result is replayed.
+    private final Map<String, String> topupIdByKey = new ConcurrentHashMap<>();
     private final LedgerGrpc.LedgerBlockingStub ledger;
+    private final sl.anbarrpay.coreapi.transaction.TransactionState.Machine stateMachine =
+        new sl.anbarrpay.coreapi.transaction.TransactionState.Machine();
 
     public LedgerWalletService(@Value("${ledger.grpc.address:127.0.0.1:50051}") String address,
             @Value("${ledger.grpc.token:anbarrpay-internal-dev}") String token) {
@@ -114,18 +129,43 @@ public class LedgerWalletService {
             .anyMatch(wallet -> wallet.id().equals(walletId));
     }
 
+    /**
+     * Posts a P2P transfer. States per docs/transaction-state-machine.md §3.1:
+     * CREATED → PENDING (awaiting confirmation) → PROCESSING (posting) →
+     * COMPLETED (ledger confirmed) | UNKNOWN (lost ledger response;
+     * reconciliation resolves — never auto-FAILED).
+     */
     public TransferResult postTransfer(String payerUserId, String payeeUserId, long amountMinor,
             String currency, String note, String idempotencyKey) {
+        // IDEMPOTENCY CONTRACT (wire-level): the ledger's unique
+        // (idempotency_scope, idempotency_key) + request_hash replay is the
+        // authoritative deduplication layer — it survives restarts and is
+        // shared by every Core API instance. This method therefore ALWAYS
+        // calls the ledger; there is deliberately no app-level short-circuit
+        // (an in-memory cache would lose replays on restart and silently
+        // fork single-instance behavior from multi-instance behavior).
+        //
+        // The transfer id is DETERMINISTIC per (payer, idempotency key), so a
+        // retried request gets the same transfer id, the ledger replays the
+        // same journal (same key + deterministic origin.session_id ⇒ same
+        // request_hash), and the caller sees one financial operation.
+        String transferId = java.util.UUID.nameUUIDFromBytes(
+            ("transfer:" + payerUserId + ":" + idempotencyKey).getBytes(java.nio.charset.StandardCharsets.UTF_8))
+            .toString();
+
         WalletRecord payerWallet = findWalletForUser(payerUserId)
             .orElseGet(() -> createWallet(payerUserId, currency, "Default payer wallet"));
         WalletRecord payeeWallet = findWalletForUser(payeeUserId)
             .orElseGet(() -> createWallet(payeeUserId, currency, "Recipient wallet"));
 
-        String transferId = UUID.randomUUID().toString();
-        String journalId = transferId; // deterministic local journal id before ledger confirmation
+        // The local transfer id and the ledger journal id are DISTINCT
+        // identifiers in distinct namespaces; journal_id is set ONLY by a
+        // confirmed ledger response so correlation (events, reconciliation)
+        // never matches a fabricated value.
+        String journalId = null;
         long feeMinor = 0L;
         long taxMinor = 0L;
-        String status = "completed";
+        TransactionState state = TransactionState.PROCESSING;
 
         try {
             LedgerOuterClass.TransferRequest request = LedgerOuterClass.TransferRequest.newBuilder()
@@ -154,19 +194,40 @@ public class LedgerWalletService {
             journalId = response.getJournalId();
             feeMinor = response.getFeeMinor();
             taxMinor = response.getTaxMinor();
+            state = TransactionState.COMPLETED; // ledger confirmed the journal posted
         } catch (RuntimeException ex) {
-            log.warn("Ledger postTransfer unavailable, recording local transfer: {}", ex.getMessage());
+            // The outcome is genuinely UNKNOWN: the call may have landed.
+            // Per docs/transaction-state-machine.md §3.1/§4: UNKNOWN — never
+            // FAILED, never COMPLETED; reconciliation resolves it.
+            log.warn("Ledger postTransfer outcome unknown; transfer stays unknown: {}", ex.getMessage());
+            state = TransactionState.UNKNOWN;
         }
 
+        // User-facing status is lowercase ("pending"/"completed"); the state
+        // field carries the canonical machine state (UNKNOWN/COMPLETED).
+        String userStatus = state == TransactionState.COMPLETED ? "completed" : "pending";
         TransferResult result = new TransferResult(transferId, journalId, feeMinor, taxMinor,
-            feeMinor + taxMinor, status, payerUserId, payeeUserId);
+            feeMinor + taxMinor, userStatus, payerUserId, payeeUserId, state.name());
         transfersById.put(transferId, result);
-        walletStatementsById.computeIfAbsent(payerWallet.id(), ignored -> new ArrayList<>())
-            .add(new StatementEntry(UUID.randomUUID().toString(), result.journalId(), "p2p", "debit",
-                amountMinor, currency, Instant.now().toString()));
-        walletStatementsById.computeIfAbsent(payeeWallet.id(), ignored -> new ArrayList<>())
-            .add(new StatementEntry(UUID.randomUUID().toString(), result.journalId(), "p2p", "credit",
-                amountMinor, currency, Instant.now().toString()));
+        // Canonical path (docs/transaction-state-machine.md §3.1):
+        // CREATED → PENDING (awaiting confirmation) → PROCESSING (posting) →
+        // COMPLETED | UNKNOWN (lost ledger response; reconciliation resolves).
+        stateMachine.transition(transferId, TransactionState.CREATED, TransactionState.PENDING,
+            "awaiting confirmation");
+        stateMachine.transition(transferId, TransactionState.PENDING, TransactionState.PROCESSING,
+            "ledger call issued");
+        stateMachine.transition(transferId, TransactionState.PROCESSING, state,
+            state == TransactionState.COMPLETED ? "ledger journal posted" : "ledger outcome unknown");
+
+        // Statements are real only for confirmed money movement.
+        if (state == TransactionState.COMPLETED) {
+            walletStatementsById.computeIfAbsent(payerWallet.id(), ignored -> new ArrayList<>())
+                .add(new StatementEntry(UUID.randomUUID().toString(), result.journalId(), "p2p", "debit",
+                    amountMinor, currency, Instant.now().toString()));
+            walletStatementsById.computeIfAbsent(payeeWallet.id(), ignored -> new ArrayList<>())
+                .add(new StatementEntry(UUID.randomUUID().toString(), result.journalId(), "p2p", "credit",
+                    amountMinor, currency, Instant.now().toString()));
+        }
         return result;
     }
 
@@ -174,18 +235,102 @@ public class LedgerWalletService {
         return Optional.ofNullable(transfersById.get(id));
     }
 
+    public Optional<TransactionState.TransactionHistory> transferHistory(String id) {
+        return stateMachine.history(id);
+    }
+
+    /**
+     * Posts the buyer side of a checkout through the ledger's Transfer RPC
+     * (journal_type "checkout"). Called during checkout confirm: a
+     * confirmed checkout has REAL money movement behind it or the confirm
+     * fails. Throws {@link LedgerUnavailableException} when the ledger is
+     * unreachable — the confirm is retried, no state is invented.
+     */
+    public String postCheckoutPayment(String buyerWalletId, String merchantWalletId,
+            long amountMinor, String currency, String idempotencyKey, String paymentCode) {
+        LedgerOuterClass.TransferRequest request = LedgerOuterClass.TransferRequest.newBuilder()
+            .setIdempotencyScope("core-api")
+            .setIdempotencyKey(idempotencyKey)
+            .setJournalType("checkout")
+            .setCurrency(currency)
+            .setPayerAccountId(buyerWalletId)
+            .setPayeeAccountId(merchantWalletId)
+            .setAmountMinor(amountMinor)
+            .setFeeBps(0)
+            .setTaxBps(0)
+            .setOrigin(LedgerOuterClass.Origin.newBuilder()
+                .setChannel("core-api")
+                .setSessionId("checkout-" + idempotencyKey)
+                .setPaymentCode(paymentCode)
+                .build())
+            .build();
+        try {
+            LedgerOuterClass.TransferResponse response = ledger.postTransfer(request);
+            return response.getJournalId();
+        } catch (io.grpc.StatusRuntimeException ex) {
+            if (ex.getStatus().getCode() == io.grpc.Status.Code.UNAVAILABLE
+                || ex.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
+                // Deadline matters: the journal MAY have posted. The caller
+                // records the attempt durably (Phase 1) and resolves via
+                // idempotent retry — it must NOT silently retry-blind post.
+                throw new LedgerUnavailableException(
+                    "Ledger is unavailable; the checkout confirm was not completed.");
+            }
+            throw ex;
+        }
+    }
+
+    /**
+     * Posts a real reversing/refund journal through the ledger's
+     * RefundPayment RPC. A refund either posts a real journal or throws —
+     * "refunded" is never a status invented in app memory.
+     */
+    public String postRefund(String originalJournalId, String refundFromAccountId,
+            String refundToAccountId, long amountMinor, String currency, String idempotencyKey) {
+        LedgerOuterClass.RefundRequest request = LedgerOuterClass.RefundRequest.newBuilder()
+            .setIdempotencyScope("core-api")
+            .setIdempotencyKey(idempotencyKey)
+            .setOriginalJournalId(originalJournalId)
+            .setRefundFromAccountId(refundFromAccountId)
+            .setRefundToAccountId(refundToAccountId)
+            .setAmountMinor(amountMinor)
+            .setOrigin(LedgerOuterClass.Origin.newBuilder()
+                .setChannel("core-api")
+                .setSessionId("refund-" + idempotencyKey)
+                .setPaymentCode("refund")
+                .build())
+            .build();
+        try {
+            LedgerOuterClass.JournalResponse response = ledger.refundPayment(request);
+            return response.getJournalId();
+        } catch (io.grpc.StatusRuntimeException ex) {
+            if (ex.getStatus().getCode() == io.grpc.Status.Code.UNAVAILABLE
+                || ex.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
+                throw new LedgerUnavailableException(
+                    "Ledger is unavailable; the refund was not completed and must be retried.");
+            }
+            throw ex;
+        }
+    }
+
     public TopupResult postTopup(String userId, String rail, String destinationPhone, long amountMinor,
             String currency, String idempotencyKey) {
+        String replayId = topupIdByKey.get(idempotencyKey);
+        if (replayId != null) {
+            return topupsById.get(replayId);
+        }
+
         WalletRecord wallet = findWalletForUser(userId)
             .orElseGet(() -> createWallet(userId, currency, "Top-up wallet"));
 
-        TopupResult result = new TopupResult(UUID.randomUUID().toString(), "completed", rail,
-            destinationPhone, amountMinor, currency, idempotencyKey, "provider-ref-" + idempotencyKey,
-            userId);
+        // Rail-dependent flow (docs/transaction-state-machine.md §3.3): the
+        // rail call is not atomic with the ledger; until a real rail adapter
+        // confirms, the top-up stays PENDING — recorded, retryable, never
+        // claimed completed.
+        TopupResult result = new TopupResult(UUID.randomUUID().toString(), "PENDING", rail,
+            destinationPhone, amountMinor, currency, idempotencyKey, null, userId);
         topupsById.put(result.id(), result);
-        walletStatementsById.computeIfAbsent(wallet.id(), ignored -> new ArrayList<>())
-            .add(new StatementEntry(UUID.randomUUID().toString(), result.id(), "topup", "credit",
-                amountMinor, currency, Instant.now().toString()));
+        topupIdByKey.putIfAbsent(idempotencyKey, result.id());
         return result;
     }
 
@@ -213,8 +358,9 @@ public class LedgerWalletService {
                                 String state) {
         public TransferResult(String id, String journalId, long feeMinor, long taxMinor,
                              long totalMinor, String status, String payerUserId, String payeeUserId) {
+            // Kept for binary compatibility with earlier tests: state mirrors status.
             this(id, journalId, feeMinor, taxMinor, totalMinor, status, payerUserId, payeeUserId,
-                status == null || status.isBlank() ? "UNKNOWN" : status.trim().toUpperCase());
+                status == null || status.isBlank() ? TransactionState.UNKNOWN.name() : status.trim().toUpperCase());
         }
     }
 
@@ -226,7 +372,7 @@ public class LedgerWalletService {
                           String rail_reference, String ownerUserId) {
             this(id, status, rail, destination_phone, amount_minor, currency, payment_code,
                 rail_reference, ownerUserId,
-                status == null || status.isBlank() ? "UNKNOWN" : status.trim().toUpperCase());
+                status == null || status.isBlank() ? TransactionState.UNKNOWN.name() : status.trim().toUpperCase());
         }
     }
 

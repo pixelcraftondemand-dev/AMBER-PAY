@@ -44,6 +44,13 @@
             <groupId>org.springframework.security</groupId>
             <artifactId>spring-security-crypto</artifactId>
         </dependency>
+        <!-- Required by spring-security-crypto's Argon2PasswordEncoder (BouncyCastle
+             provides the Argon2 implementation). Pinned; explicit over transitive. -->
+        <dependency>
+            <groupId>org.bouncycastle</groupId>
+            <artifactId>bcprov-jdk18on</artifactId>
+            <version>1.78.1</version>
+        </dependency>
 
         <dependency>
             <groupId>io.grpc</groupId>

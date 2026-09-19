@@ -4,6 +4,8 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
 @Service
@@ -14,6 +16,9 @@ public class AuthSessionStore {
 
     private final Map<String, AccessToken> accessTokens = new ConcurrentHashMap<>();
     private final Map<String, RefreshToken> refreshTokens = new ConcurrentHashMap<>();
+    private final Map<String, java.util.List<String>> accessTokensByUser = new ConcurrentHashMap<>();
+    private final Map<String, String> refreshByUser = new ConcurrentHashMap<>();
+    private final PasswordEncoder noopEncoder = new BCryptPasswordEncoder();
 
     public record SessionTokens(String accessToken, String refreshToken, long expiresIn) {}
 
@@ -33,12 +38,31 @@ public class AuthSessionStore {
         AccessToken access = new AccessToken(userId, Instant.now().plus(ACCESS_TOKEN_TTL));
         String accessToken = Token.newToken();
         accessTokens.put(accessToken, access);
+        accessTokensByUser.computeIfAbsent(userId, ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(accessToken);
 
         RefreshToken refresh = new RefreshToken(userId, accessToken, Instant.now().plus(REFRESH_TOKEN_TTL));
         String refreshToken = Token.newToken();
         refreshTokens.put(refreshToken, refresh);
+        refreshByUser.put(userId, refreshToken);
 
         return new SessionTokens(accessToken, refreshToken, ACCESS_TOKEN_TTL.toSeconds());
+    }
+
+    /** Password check helper (kept here so tests and the controller share one path). */
+    public boolean passwordMatches(AuthUserStore.UserRecord user, String rawPassword) {
+        return noopEncoder.matches(rawPassword, user.passwordHash());
+    }
+
+    /** Revokes every session for the user (password reset, §8). */
+    public void revokeAllSessions(String userId) {
+        java.util.List<String> tokens = accessTokensByUser.remove(userId);
+        if (tokens != null) {
+            tokens.forEach(accessTokens::remove);
+        }
+        String refresh = refreshByUser.remove(userId);
+        if (refresh != null) {
+            refreshTokens.remove(refresh);
+        }
     }
 
     public SessionTokens refreshSession(String refreshToken) {

@@ -56,16 +56,18 @@ public class TopupController {
             idempotencyKey.trim()
         );
 
-        return ResponseEntity.ok(Map.of(
-            "id", result.id(),
-            "status", result.status(),
-            "state", result.state(),
-            "rail", result.rail(),
-            "destination_phone", result.destination_phone(),
-            "amount_minor", result.amount_minor(),
-            "currency", result.currency(),
-            "rail_reference", result.rail_reference()
-        ));
+        // LinkedHashMap, not Map.of: rail_reference is legitimately null while
+        // the top-up awaits rail confirmation, and Map.of rejects null values.
+        java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("id", result.id());
+        body.put("status", result.status());
+        body.put("state", result.state());
+        body.put("rail", result.rail());
+        body.put("destination_phone", result.destination_phone());
+        body.put("amount_minor", result.amount_minor());
+        body.put("currency", result.currency());
+        body.put("rail_reference", result.rail_reference());
+        return ResponseEntity.ok(body);
     }
 
     @GetMapping("/topups/{id}")
@@ -79,16 +81,16 @@ public class TopupController {
             .filter(topup -> userId.equals(topup.ownerUserId()))
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Top-up not found."));
 
-        return ResponseEntity.ok(Map.of(
-            "id", result.id(),
-            "status", result.status(),
-            "state", result.state(),
-            "rail", result.rail(),
-            "destination_phone", result.destination_phone(),
-            "amount_minor", result.amount_minor(),
-            "currency", result.currency(),
-            "rail_reference", result.rail_reference()
-        ));
+        java.util.LinkedHashMap<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("id", result.id());
+        body.put("status", result.status());
+        body.put("state", result.state());
+        body.put("rail", result.rail());
+        body.put("destination_phone", result.destination_phone());
+        body.put("amount_minor", result.amount_minor());
+        body.put("currency", result.currency());
+        body.put("rail_reference", result.rail_reference());
+        return ResponseEntity.ok(body);
     }
 
     public record TopupRequest(

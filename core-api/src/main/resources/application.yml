@@ -10,6 +10,12 @@ ledger:
     address: ${LEDGER_GRPC_ADDR:127.0.0.1:50051}
     token: ${LEDGER_GRPC_TOKEN:anbarrpay-internal-dev}
 
+# anbarr.security.* (agents / merchant-api-keys / rail-webhook-secrets) is
+# deliberately ABSENT here: empty maps = fail closed. Deployments inject
+# credentials via environment properties (relaxed binding, e.g.
+# ANBARR_SECURITY_AGENTS_AGENT01=...) or the secrets manager; tests set them
+# via @TestPropertySource.
+
 management:
   endpoints:
     web:

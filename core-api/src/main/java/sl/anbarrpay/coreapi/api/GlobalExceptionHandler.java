@@ -42,6 +42,31 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.UNAUTHORIZED, "unauthorized", ex.getMessage(), null);
     }
 
+    // Rate limiting: 429 with the standard Retry-After header (docs/api.md §1).
+    @ExceptionHandler(sl.anbarrpay.coreapi.auth.RateLimitedException.class)
+    public ResponseEntity<Map<String, Object>> handleRateLimited(sl.anbarrpay.coreapi.auth.RateLimitedException ex) {
+        String requestId = UUID.randomUUID().toString();
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+            .header("Retry-After", Long.toString(ex.retryAfterSeconds()))
+            .body(ApiErrorBody.from("rate_limited", ex.getMessage(), requestId, null).toMap());
+    }
+
+    // Illegal state-machine transitions are server faults — the API never
+    // accepts a transition the contract forbids; clients see 409.
+    @ExceptionHandler(sl.anbarrpay.coreapi.transaction.TransactionState.IllegalTransitionException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalTransition(
+            sl.anbarrpay.coreapi.transaction.TransactionState.IllegalTransitionException ex) {
+        return problem(HttpStatus.CONFLICT, "invalid_state", "The transaction cannot move to that state.", null);
+    }
+
+    // Refusal to invent financial state when the ledger is unreachable: the
+    // caller should retry; nothing was mutated. 503, never a fabricated 200.
+    @ExceptionHandler(sl.anbarrpay.coreapi.ledger.LedgerUnavailableException.class)
+    public ResponseEntity<Map<String, Object>> handleLedgerUnavailable(
+            sl.anbarrpay.coreapi.ledger.LedgerUnavailableException ex) {
+        return problem(HttpStatus.SERVICE_UNAVAILABLE, "ledger_unavailable", ex.getMessage(), null);
+    }
+
     // Without this handler the catch-all below would swallow
     // ResponseStatusException and turn intentional 4xx responses into 500s.
     @ExceptionHandler(ResponseStatusException.class)

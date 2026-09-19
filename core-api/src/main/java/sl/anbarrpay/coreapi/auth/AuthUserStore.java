@@ -18,6 +18,7 @@ public class AuthUserStore {
     private static final int MIN_PASSWORD_LENGTH = 12;
 
     private final Map<String, UserRecord> usersByEmail = new ConcurrentHashMap<>();
+    private final Map<String, String> userIdsByPhone = new ConcurrentHashMap<>();
     private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     @PostConstruct
@@ -36,13 +37,22 @@ public class AuthUserStore {
             normalizedEmail,
             phone,
             fullName,
-            passwordEncoder.encode(rawPassword)
+            passwordEncoder.encode(rawPassword),
+            "active"
         );
         // putIfAbsent makes the uniqueness check and insert atomic; a second
         // concurrent register for the same email deterministically loses.
         UserRecord existing = usersByEmail.putIfAbsent(normalizedEmail, candidate);
         if (existing != null) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "User already exists.");
+            // Identical safe response for either field colliding — no
+            // enumeration of WHICH field matched (docs/authentication.md).
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Account already exists with those details.");
+        }
+        String normalizedPhone = normalizePhone(phone);
+        String previousOwner = userIdsByPhone.putIfAbsent(normalizedPhone, candidate.id());
+        if (previousOwner != null) {
+            usersByEmail.remove(normalizedEmail);
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Account already exists with those details.");
         }
         return candidate;
     }
@@ -65,9 +75,27 @@ public class AuthUserStore {
             return Optional.empty();
         }
         String normalized = emailOrPhone.trim();
+        Optional<UserRecord> byPhone = Optional.ofNullable(userIdsByPhone.get(normalizePhone(normalized)))
+            .flatMap(this::findById);
+        if (byPhone.isPresent()) {
+            return byPhone;
+        }
         return usersByEmail.values().stream()
             .filter(user -> user.email().equalsIgnoreCase(normalized) || user.phone().equalsIgnoreCase(normalized))
             .findFirst();
+    }
+
+    /** Password change/reset. Old password is NOT required here — the caller enforces the OTP gate. */
+    public void updatePassword(String userId, String newPassword) {
+        if (newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                "Password must be at least " + MIN_PASSWORD_LENGTH + " characters.");
+        }
+        UserRecord current = findById(userId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found."));
+        usersByEmail.put(current.email(), new UserRecord(
+            current.id(), current.email(), current.phone(), current.fullName(),
+            passwordEncoder.encode(newPassword), current.status()));
     }
 
     public List<UserRecord> allUsers() {
@@ -78,5 +106,16 @@ public class AuthUserStore {
         return email == null ? "" : email.trim().toLowerCase();
     }
 
-    public record UserRecord(String id, String email, String phone, String fullName, String passwordHash) {}
+    private String normalizePhone(String phone) {
+        return phone == null ? "" : phone.replaceAll("[\\s()\\-]", "");
+    }
+
+    public record UserRecord(String id, String email, String phone, String fullName,
+                             String passwordHash, String status) {
+
+        /** Back-compat constructor for callers/tests that don't model status. */
+        public UserRecord(String id, String email, String phone, String fullName, String passwordHash) {
+            this(id, email, phone, fullName, passwordHash, "active");
+        }
+    }
 }

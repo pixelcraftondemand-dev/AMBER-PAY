@@ -14,6 +14,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import sl.anbarrpay.coreapi.auth.AuthUserStore;
+import sl.anbarrpay.coreapi.auth.TransactionPinStore;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -24,6 +25,23 @@ class TransferControllerTest {
 
     @Autowired
     private AuthUserStore authUserStore;
+
+    @Autowired
+    private TransactionPinStore transactionPinStore;
+
+    /** Must satisfy TransactionPinStore's format + weakness rules. */
+    private static final String SEEDED_PIN = "975310";
+
+    @org.junit.jupiter.api.BeforeEach
+    void seedDemoUserPin() {
+        // The seeded demo user has no PIN; transaction endpoints require one.
+        authUserStore.findByEmail("user@example.com")
+            .ifPresent(user -> {
+                if (!transactionPinStore.hasPin(user.id())) {
+                    transactionPinStore.setPin(user.id(), SEEDED_PIN);
+                }
+            });
+    }
 
     private String loginAccessToken(String email, String password) throws Exception {
         String json = mockMvc.perform(post("/v1/auth/login")
@@ -39,7 +57,7 @@ class TransferControllerTest {
         String json = mockMvc.perform(post("/v1/auth/pin/verify")
                 .header("Authorization", "Bearer " + accessToken)
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"pin\":\"1234\"}"))
+                .content("{\"pin\":\"" + SEEDED_PIN + "\"}"))
             .andExpect(status().isOk())
             .andReturn()
             .getResponse()
@@ -113,11 +131,15 @@ class TransferControllerTest {
     }
 
     @Test
-    void transferPostsLedgerTransferForRegisteredUsers() throws Exception {
+    void transferPostsWithoutLedgerReportsPendingUnknownNotCompleted() throws Exception {
         authUserStore.register("payee@example.com", "+23230000002", "Payee User", "PayeeSecret123!");
         String accessToken = loginAccessToken("user@example.com", "secret-seed-demo-pass");
         String pinToken = issuePinToken(accessToken);
 
+        // The ledger is not running in tests: the outcome is genuinely
+        // unknown, so the API must report pending/UNKNOWN — never completed,
+        // never failed (docs/transaction-state-machine.md §4), and must NOT
+        // expose a journal_id that was never confirmed.
         mockMvc.perform(post("/v1/transfers")
                 .header("Authorization", "Bearer " + accessToken)
                 .header("Pin-Token", pinToken)
@@ -125,9 +147,9 @@ class TransferControllerTest {
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"recipient_email_or_phone\":\"payee@example.com\",\"amount_minor\":5000,\"currency\":\"SLE\",\"note\":\"Test transfer\"}"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.journal_id").exists())
-            .andExpect(jsonPath("$.status").value("completed"))
-            .andExpect(jsonPath("$.state").value("COMPLETED"));
+            .andExpect(jsonPath("$.journal_id").doesNotExist())
+            .andExpect(jsonPath("$.status").value("pending"))
+            .andExpect(jsonPath("$.state").value("UNKNOWN"));
     }
 
     @Test
@@ -162,7 +184,10 @@ class TransferControllerTest {
 
     @Test
     void getTransferByIdHidesForeignTransfers() throws Exception {
-        authUserStore.register("idor-payer@example.com", "+23230000012", "Idor Payer", "IdorPayerSecret123!");
+        var payer = authUserStore.register("idor-payer@example.com", "+23230000012", "Idor Payer", "IdorPayerSecret123!");
+        if (!transactionPinStore.hasPin(payer.id())) {
+            transactionPinStore.setPin(payer.id(), SEEDED_PIN);
+        }
         String payerToken = loginAccessToken("idor-payer@example.com", "IdorPayerSecret123!");
         String payerPin = issuePinToken(payerToken);
 
