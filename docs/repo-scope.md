@@ -6,7 +6,7 @@ Status legend: ✅ implemented + verified · 🔶 designed but not built · ⛔ 
 |---|---|---|
 | Ledger service (Rust) | ✅ | Core accounting engine, holds, idempotency, balances, fee math, reconciliation, gRPC server, tests |
 | Core API (auth, KYC, fraud, provider adapters, webhook dispatch, transaction state machine) | 🔶 | Designed in docs/architecture.md and related docs; no server implementation exists in this repository |
-| Web client SPA | ✅ (thin view layer) | Vite + React shell exists; it is not a complete end-to-end product without the missing Core API |
+| Web client SPA | ✅ (thin view layer) | Vite + React app implementing all UX-spec journey screens against the documented Core API contract; not end-to-end functional until the Core API exists |
 | Product-grade authentication/session layer | 🔶 | Design documents exist; backend auth service not built |
 | Provider integrations / rails | 🔶 | Rail adapters are planned; no live provider implementation is in this repo |
 | Webhook dispatch / outbox consumers | 🔶 | Design exists; consumer implementation is not started here |

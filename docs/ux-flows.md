@@ -222,8 +222,27 @@ remaining journeys follow it and are completed as their features build.
 
 ## 5. Remaining journeys to complete with the §52/§74 templates
 
-Registration, KYC, add money (deposit/top-up), receive money, merchant
-checkout confirm, QR payment, payment link, refund, dispute, account freeze,
-security settings, API key creation, business approval workflow — each is
-documented at the same detail as Send money when its feature builds (tracked
-in `docs/production-readiness.md`).
+All §1 screens now ship as real React screens (`web/src/screens/`) — the
+placeholder era is over. Every screen follows the Send money standard:
+session-gated access, one Idempotency-Key per submission attempt reused on
+retry, PIN verification before money movement, server-authoritative status
+only, honest pending/unknown states (never fake success/failure), and the §53
+screen states.
+
+What the UI implements today vs. what still needs the Core API (§73):
+
+- **Implemented client-side, blocked only by the missing Core API**: login
+  (+MFA step), registration, password reset, KYC status/submission/documents,
+  wallets, activity/statements, send, top-up, withdraw (verified
+  beneficiaries only), receive (money requests), beneficiaries, buyer
+  checkout, payment links, disputes (+case detail, evidence), freeze/unfreeze,
+  devices, sessions, API keys (secret shown once), merchant dashboard
+  (summary, links, refunds), business approvals, admin console, support.
+- **Still honest-by-omission inside screens**: passkeys, TOTP enrollment, and
+  login-history views need `/v1/auth` endpoints beyond docs/api.md §1; QR
+  camera scanning needs a scanner dependency decision (links/QR resolve via
+  `/pay/:linkId` already); rail-line status surfaces wait for §9 health
+  endpoints. These render as gaps, never simulations.
+
+Each journey's full §52/§74 click-by-click template entry is added when its
+backend endpoint goes live (tracked in `docs/production-readiness.md`).

@@ -158,3 +158,154 @@ AuditAccounts                           — internal recompute job
 ```
 
 Every request carries `idempotency_scope`, `idempotency_key`, and origin metadata (`origin_user_id`, `origin_channel`, `origin_session_id`, `payment_code`) so the ledger itself records full traceability.
+
+---
+
+## 13. Beneficiaries
+
+A beneficiary is a saved, verified payee for withdrawals and quick sends.
+Sensitive actions: creation/change require PIN (or step-up), trigger risk
+evaluation and — where configured — a cooling-off window before first use
+(docs/ux-flows.md §3.4).
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/beneficiaries` | list saved beneficiaries |
+| POST | `/v1/beneficiaries` | `{kind: 'anbarrpay'\|'mobile_money', identifier, label?}` + `Pin-Token`; 201 with `status: 'pending'` until verified |
+| PUT | `/v1/beneficiaries/{id}` | `{label?}` — rename only; identifier changes create a new beneficiary |
+| DELETE | `/v1/beneficiaries/{id}` | remove |
+
+Beneficiary shape: `{id, kind, identifier, label?, status, created_at, cooling_off_until?}`. `status`: `pending` (verification/cooling-off) · `active` · `blocked` (risk) — blocked reasons are never detailed to the client.
+
+## 14. Withdrawals
+
+Funds are **held** at creation; the ledger debit posts when the rail confirms;
+a failed payout releases the hold (docs/ux-flows.md §3.3). Destinations are
+verified mobile-money numbers only — unverified destinations are rejected with
+`destination_not_verified`.
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/withdrawals` | `{destination_phone, amount_minor, currency}` + `Pin-Token` (+ `Otp-Code` for high value); 202 `{id, status: 'PENDING', hold_id?}` |
+| GET | `/v1/withdrawals/{id}` | status incl. `rail_reference` once the rail acks |
+
+## 15. Payment links & QR (public buyer surface)
+
+Payment links are cryptographically unguessable, expire, are revocable,
+bound to their merchant, and tamper-proof on amount (docs/ux-flows.md §3.5).
+Merchant-side management:
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/payment-links` | merchant: `{amount_minor?, currency, description, expires_in_s?, single_use?}` → `{id, url, status}` (amount optional = payer-entered) |
+| GET | `/v1/payment-links` | merchant: list with status |
+| POST | `/v1/payment-links/{id}/revoke` | merchant: revoke |
+
+Public buyer surface (no auth):
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/pay/{linkId}` | resolve: `{merchant_name, amount_minor?, currency, description, status, expires_at}` — 410 `expired` / `revoked`; never leaks other links |
+| POST | `/v1/pay/{linkId}/pay` | buyer: `{amount_minor?}` (required when the link is payer-entered) + `Pin-Token` for wallet-funded payment → `{payment_id, status}` |
+
+QR codes encode the same `/pay/{linkId}` URLs; the scanner deep-links to the
+resolved page. Amounts render from the server response only.
+
+## 16. Buyer checkout (public/checkout surface)
+
+`POST /v1/checkouts` (§5) creates the checkout; the buyer page polls status and
+confirms. Wallet-funded confirm requires `Pin-Token`; OTP for high value.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/checkouts/{id}` | poll (documented §5; buyer-visible fields only: merchant name, amount, currency, fee, total, status, expiry) |
+| POST | `/v1/checkouts/{id}/confirm` | buyer: `Pin-Token` header → `{payment_id, status}`; captures the hold |
+| POST | `/v1/checkouts/{id}/cancel` | buyer cancel before confirm |
+
+## 17. Disputes
+
+Created from a transaction (§3.6 intake: reason → explanation → evidence).
+The original financial record is never modified; funds may be held during the
+case.
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/disputes` | `{transaction_id, reason, explanation?, evidence_ids?}` + `Idempotency-Key`; 201 `{id, status: 'OPEN', case_number}` |
+| GET | `/v1/disputes` | list own disputes (cursor pagination) |
+| GET | `/v1/disputes/{id}` | detail: status, timestamps, messages, evidence |
+| POST | `/v1/disputes/{id}/messages` | `{body}` — communication thread |
+| POST | `/v1/disputes/{id}/evidence` | multipart file upload → `{evidence_id, status}` |
+
+`status`: `OPEN` · `UNDER_REVIEW` · `WAITING_FOR_USER` · `RESOLVED_CUSTOMER_WINS` · `RESOLVED_MERCHANT_WINS` · `REJECTED` · `CANCELLED`. `reason`: `unauthorized` · `not_received` · `wrong_amount` · `merchant_dispute` · `other` (matches TransactionDetail intake).
+
+## 18. Account security (freeze, devices, sessions)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/security/freeze` | `{reason?}` — immediate financial restriction; ledger status checked server-side (docs/ux-flows.md §3.6) |
+| POST | `/v1/security/unfreeze` | strong auth: `Pin-Token` + OTP → unfreeze |
+| GET | `/v1/security/devices` | device registry: `{id, label, created_at, last_seen_at, current}` |
+| DELETE | `/v1/security/devices/{id}` | unbind a device (not the current one) |
+| GET | `/v1/security/sessions` | active sessions: `{id, device_id?, created_at, last_seen_at, ip_prefix, current}` |
+| DELETE | `/v1/security/sessions/{id}` | revoke one session |
+| POST | `/v1/security/sessions/revoke-others` | revoke all other sessions |
+
+## 19. API keys (merchant/business)
+
+Secrets are shown **once**, at creation (docs/ux-flows.md §3.6).
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/api-keys` | list: `{id, label, scopes, created_at, last_used_at?, status}` — never the secret |
+| POST | `/v1/api-keys` | `{label, scopes[]}` + `Pin-Token`; 201 `{id, label, scopes, secret}` — `secret` only in this response |
+| POST | `/v1/api-keys/{id}/rotate` | new secret returned once; old secret valid until `retire_at` |
+| DELETE | `/v1/api-keys/{id}` | revoke |
+
+## 20. Business accounts & approval workflow
+
+`Employee creates payment → Pending approval → Manager approves → Payment
+executes` (docs/ux-flows.md §3.6). Approver identity is confirmed server-side
+by role; the client only renders the queue.
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/business/members` | `{members: [{user_id, name, role, status}]}` |
+| POST | `/v1/business/members/invite` | `{email, role}` + `Pin-Token` (owner/admin only) |
+| PUT | `/v1/business/members/{userId}` | `{role}` (owner only) |
+| DELETE | `/v1/business/members/{userId}` | remove member |
+| GET | `/v1/business/approvals` | approval queue for the caller's role |
+| POST | `/v1/business/approvals/{id}/approve` | approver: `Pin-Token` |
+| POST | `/v1/business/approvals/{id}/reject` | approver: `{reason?}` |
+| GET | `/v1/business/reports/summary` | period summary for the account |
+
+## 21. Support tickets
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/support/tickets` | list own tickets |
+| POST | `/v1/support/tickets` | `{subject, body, category?}` + `Idempotency-Key`; 201 |
+| GET | `/v1/support/tickets/{id}` | detail with message thread |
+| POST | `/v1/support/tickets/{id}/messages` | `{body}` |
+
+## 22. Merchant summary
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/merchant/summary` | `{settled_minor, pending_minor, currency, open_checkouts, recent_checkouts: Checkout[]}` — derived from the merchant's own records |
+| GET | `/v1/merchant/checkouts` | merchant's checkouts (cursor pagination) |
+
+## 23. Identity
+
+| Method | Path | Description |
+|---|---|---|
+| GET | `/v1/me` | `{id, email?, phone?, full_name, kyc_status, account_status, frozen}` from the access token's identity claims |
+
+## 24. Money requests (receive money)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/v1/requests` | `{to_email_or_phone, amount_minor, currency, note?}`; 201 `{id, status: 'PENDING'}` |
+| GET | `/v1/requests` | incoming + outgoing requests (cursor pagination) |
+| POST | `/v1/requests/{id}/fulfill` | payer: pays the request (delegates to the transfer path; same PIN/idempotency rules) |
+| POST | `/v1/requests/{id}/decline` | payer declines |
+| POST | `/v1/requests/{id}/cancel` | requester cancels |

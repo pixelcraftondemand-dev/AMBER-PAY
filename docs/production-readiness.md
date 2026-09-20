@@ -47,6 +47,10 @@ verification by the appropriate humans and authorities.
 
 ## 2. Known implementation gaps (updated)
 
+> A dated engineering snapshot of every remaining gap — missing subsystems,
+> hardening, and sequencing — lives in [`gap-analysis.md`](gap-analysis.md).
+> Keep that file updated when items here close.
+
 1. ~~Idempotency request-hash mismatch not enforced on replay~~ **closed**
    (`IdempotencyMismatch`, migration 0004 `journals.request_hash`, tested).
 2. ~~Idempotency-key expiry not enforced/pruned~~ **closed** (expiry TTL,
@@ -65,9 +69,14 @@ verification by the appropriate humans and authorities.
 7. **App-layer audit log, webhook event store, devices, and risk/case
    tables** are designed but not built (Java core).
 8. **Sandbox provider** (simulated rails/webhooks) designed, not built.
-9. **Web client**: `web/` scaffolded (React + TypeScript + Vite) with the
-   route map, auth context, API client, idempotency hook, and core screens;
-   remaining journeys are honest placeholders per §73.
+9. **Web client**: `web/` implements every §1 journey screen (React +
+   TypeScript + Vite): auth (login/MFA/register/reset), KYC, wallets,
+   statements, send/top-up/withdraw/receive, beneficiaries, buyer checkout,
+   payment links, disputes, freeze, devices/sessions, API keys (secret shown
+   once), merchant dashboard, business approvals, admin console, and support —
+   all thin-view, server-authoritative, idempotent, and session-gated against
+   an in-memory token store. Nothing works end-to-end until the Core API
+   exists; the UI states are honest about that per §73.
 
 ## 3. Assumptions (open items to confirm)
 
