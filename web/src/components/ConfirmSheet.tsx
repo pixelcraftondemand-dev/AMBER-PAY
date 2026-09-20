@@ -13,6 +13,7 @@ export function ConfirmSheet({
   onConfirm,
   onCancel,
   children,
+  confirmDisabled = false,
 }: {
   open: boolean;
   title: string;
@@ -22,6 +23,8 @@ export function ConfirmSheet({
   onCancel: () => void;
   /** Extra content rendered between body and actions (e.g. a reason field). */
   children?: ReactNode;
+  /** Disables the confirm action (e.g. until form validation passes). */
+  confirmDisabled?: boolean;
 }) {
   useEffect(() => {
     if (!open) return;
@@ -45,7 +48,12 @@ export function ConfirmSheet({
         <p>{body}</p>
         {children}
         <div className="sheet-actions">
-          <button type="button" className="button button-danger" onClick={onConfirm}>
+          <button
+            type="button"
+            className="button button-danger"
+            disabled={confirmDisabled}
+            onClick={onConfirm}
+          >
             {confirmLabel}
           </button>
           <button type="button" className="button button-ghost" onClick={onCancel}>
