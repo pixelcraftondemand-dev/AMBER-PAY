@@ -5,6 +5,26 @@ spring:
   application:
     name: anbarr-core-api
 
+  # Persistence (Phase 1). The datasource is REQUIRED: there is deliberately
+  # no in-memory fallback — if the database is unreachable the app must fail
+  # to start rather than silently degrade to ephemeral state.
+  # Tests override this URL via the Testcontainers context customizer.
+  datasource:
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://127.0.0.1:5433/anbarr}
+    username: ${SPRING_DATASOURCE_USERNAME:anbarr}
+    password: ${SPRING_DATASOURCE_PASSWORD:anbarr_dev}
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    # The app schema is Java-owned (docs/schema.md): history table lives in
+    # `app`, isolated from the ledger tables the Rust service owns in `public`.
+    schemas: app
+    default-schema: app
+    # Fail boot on a failed or out-of-order migration — never start on a
+    # partially-migrated schema.
+    fail-on-missing-locations: true
+
 ledger:
   grpc:
     address: ${LEDGER_GRPC_ADDR:127.0.0.1:50051}

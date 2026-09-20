@@ -1,0 +1,7 @@
+# Registers the shared Testcontainers Postgres for every @SpringBootTest
+# (see PostgresTestContainerFactory): no test needs annotations, and none can
+# accidentally run without a real migrated database. The clean-database
+# listener gives each test class a fresh, re-seeded schema, matching the
+# per-context-fresh semantics the suites were written against.
+org.springframework.test.context.ContextCustomizerFactory=sl.anbarrpay.coreapi.PostgresTestContainerFactory
+org.springframework.test.context.TestExecutionListener=sl.anbarrpay.coreapi.CleanDatabaseListener

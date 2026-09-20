@@ -70,10 +70,28 @@ jobs:
       - name: Check production-readiness drift
         run: python3 .github/scripts/check_production_gap_drift.py
 
-  # Stage 2b: Java core-api test matrix (MockMvc tests; gRPC falls back locally).
+  # Stage 2b: Java core-api test matrix. Persistence is real: tests run
+  # against a Postgres service container (the same provided-URL path the
+  # Testcontainers customizer honors locally).
   test-core-api:
     name: core-api tests
     runs-on: ubuntu-latest
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://127.0.0.1:5433/anbarr
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: anbarr
+          POSTGRES_PASSWORD: anbarr_dev
+          POSTGRES_DB: anbarr
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U anbarr -d anbarr"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

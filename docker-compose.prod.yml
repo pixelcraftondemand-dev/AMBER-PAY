@@ -41,7 +41,10 @@ services:
     environment:
       LEDGER_GRPC_ADDRESS: ledger:50051
       LEDGER_GRPC_TOKEN: ${LEDGER_GRPC_TOKEN:?set LEDGER_GRPC_TOKEN}
-      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL:-}
+      # Flyway applies the app schema (db/migration) on startup.
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:?set POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: ${POSTGRES_USER:?set POSTGRES_USER}
+      SPRING_DATASOURCE_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
     depends_on:
       postgres:
         condition: service_healthy

@@ -63,6 +63,14 @@ class CheckoutControllerTest {
         when(merchantApiKeys.requireMerchant(MERCHANT_KEY))
             .thenReturn(new MerchantApiKeyStore.MerchantPrincipal("mer-001"));
 
+        // Provision the synthetic merchant user THIS test depends on. Under
+        // the old in-memory store this leaked in from another test class's
+        // registration — a hidden ordering dependency that persistence
+        // (correctly) removed; each class now owns its own fixtures.
+        authUserStore.findByEmail("mer-001@merchant.anbarrpay.sl")
+            .orElseGet(() -> authUserStore.register(
+                "mer-001@merchant.anbarrpay.sl", "+23235000001", "Merchant One", "merchant-password-123456"));
+
         buyerEmail = "buyer" + System.nanoTime() + "@example.com";
         String buyerPhone = "+2327601" + String.format("%04d", 1000 + (System.nanoTime() % 9000));
         AuthUserStore.UserRecord buyer = authUserStore.register(
