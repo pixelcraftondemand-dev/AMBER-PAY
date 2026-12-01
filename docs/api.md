@@ -1,8 +1,8 @@
 # AMBER PAY — API Surface Proposal
 
 - **External API**: REST over HTTPS, JSON, versioned `/v1` (e.g. `https://api.amberpay.sl/v1`).
-- **Auth**: `Authorization: Bearer <access_token>` (user/session) or `X-API-Key` (merchant server-to-server). PIN verification issues a short-lived (e.g. 2-minute) `pin_token` used on transaction-confirm endpoints.
-- **Idempotency**: every `POST` accepts `Idempotency-Key` header; duplicates replay the original response (204/200 with cached body).
+- **Auth**: `Authorization: Bearer <access_token>` (user/session). `X-API-Key` is a target merchant-server contract and is not implemented by the current Rust Core API. PIN verification issues a short-lived (2-minute) `pin_token` for money-moving endpoints.
+- **Idempotency**: money-moving `POST` requests require an `Idempotency-Key`; same-key/same-request replays the original response, while same-key/different-request returns `409`. Check the runtime inventory below for route-specific implementation gaps.
 - **Errors**: RFC 7807-style problem+json: `{ "error": { "code", "message", "field?", "request_id" } }`. HTTP codes: 400 validation, 401 auth, 403 forbidden, 404, 409 conflict/idempotency mismatch, 422 insufficient funds/hold expiry, 429 rate limited (`Retry-After`).
 - **Amounts**: always minor units (integer cents) — `"amount_minor": 1500` means SLE 15.00.
 - **Pagination**: cursor-based (`?cursor=&limit=`, default 25, max 100) for list endpoints.
@@ -10,18 +10,58 @@
 
 ---
 
+## Current Rust Core API implementation
+
+This inventory describes routes currently mounted by `core-api/src/lib.rs`.
+The API tables below are the target surface; a route appearing there does not
+mean it is implemented or safe to wire into the website. Protected routes
+require `Authorization: Bearer <access_token>` unless stated otherwise.
+
+| Method | Path | Current request and response | Status |
+|---|---|---|---|
+| POST | `/v1/auth/otp/request` | `{email, purpose: "sign_in"}` → `{sent, expires_in, dev_code?}`. Email is trimmed and case-folded; `dev_code` is debug-build-only. Release builds deliver with Resend and require `RESEND_API_KEY` + `RESEND_FROM_EMAIL` and a verified sender domain. | Implemented; provider config required |
+| POST | `/v1/auth/otp/verify` | `{email, purpose: "sign_in", code, display_name?}` → `{access_token, refresh_token, expires_in}`. New sign-ins create email-only users; legacy phone-only users are not auto-linked. | Implemented |
+| POST | `/v1/auth/signin` | Same handler and shape as `/v1/auth/otp/verify`. | Implemented alias |
+| POST | `/v1/auth/refresh` | `{refresh_token}` → rotated `{access_token, refresh_token, expires_in}`. | Implemented |
+| POST | `/v1/auth/logout` | `{refresh_token}` → `{ok: true}`. | Implemented |
+| POST | `/v1/auth/pin/set` | Bearer auth; `{pin, current_pin?}` → `{ok: true}`. | Implemented; initial set does not yet require OTP |
+| POST | `/v1/auth/pin/verify` | Bearer auth; `{pin}` → `{pin_token, expires_in}`. | Implemented |
+| GET | `/v1/wallets` | Bearer auth → array of `{id, currency, label, is_primary, status, available_minor, held_minor, total_minor}`. | Implemented |
+| POST | `/v1/wallets` | Bearer auth; `{account_id, label?, primary?}` → one wallet object as above. | Implemented, but the account is only checked for existence, not caller ownership; do not enable until ownership is verified |
+| GET | `/v1/vault/goals` | Bearer auth → array of goals with `locks` (`hold_id`, `amount_minor`, `locked_at`, `released_at`). | Implemented, but not safe to wire yet |
+| POST | `/v1/vault/goals` | Bearer auth; `{name, currency, amount_minor, target_minor?, maturity_at?}` → `{id, status, locked_minor, hold_id}`. | Implemented, but missing PIN step-up and client idempotency |
+| POST | `/v1/vault/goals/{id}/locks` | Bearer auth; `{amount_minor}` → `{hold_id, locked_minor}`. | Implemented, but missing PIN step-up and client idempotency |
+| POST | `/v1/vault/goals/{id}/release` | Bearer auth; `{hold_id?}` → `{released_minor, released_holds}`. | Implemented, but missing PIN step-up and client idempotency |
+| POST | `/v1/transfers` | Bearer auth, `Pin-Token` and `Idempotency-Key`; `{recipient_email_or_phone, amount_minor, currency, note?}` → `{id, status, journal_id: UUID|null, fee_minor, tax_minor, total_minor}`. | Implemented; high-value `Otp-Code` is not enforced |
+| POST | `/v1/ai/chat` | Bearer auth; `{message}` → `{message}`. | Implemented |
+
+The current router does **not** mount registration/password login, wallet
+detail or statement routes, transfer detail, top-ups, beneficiaries, KYC,
+merchant, or disputes endpoints. Website calls to these routes are not
+supported yet. The React app also currently has no sign-in/session layer
+(`web/src/App.tsx`) and must not be deployed publicly in this state.
+
+Do not enable the vault money-moving routes in the website until PIN step-up
+and client idempotency are enforced. The target contract in §6b requires
+`Pin-Token`; the current vault handlers do not enforce it.
+
+---
+
 ## 1. Auth & Identity
+
+The following is the target API contract; the currently implemented
+email-OTP routes and their exact shapes are listed above.
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/auth/register` | `{email, phone, full_name, password, kyc:{id_type, id_number}}` → creates user + SLE wallet (+ USD wallet). 201. |
-| POST | `/v1/auth/login` | `{email, password}` → `{access_token, refresh_token}` |
-| POST | `/v1/auth/refresh` | `{refresh_token}` → new access token |
-| POST | `/v1/auth/logout` | revoke refresh token |
+| POST | `/v1/auth/register` | Planned: registration flow; current OTP sign-in creates a user on first successful verification. |
+| POST | `/v1/auth/login` | Planned: email/password login; current sign-in uses email OTP. |
+| POST | `/v1/auth/refresh` | `{refresh_token}` → new access and refresh tokens. |
+| POST | `/v1/auth/logout` | `{refresh_token}` → revoke that refresh session. |
 | POST | `/v1/auth/pin/set` | `{pin, otp}` — set/change PIN (OTP for change) |
 | POST | `/v1/auth/pin/verify` | `{pin}` → `{pin_token}` (TTL 2 min) used on confirm endpoints |
-| POST | `/v1/auth/otp/request` | `{purpose}` → sends OTP (SMS, email fallback) |
-| POST | `/v1/auth/otp/verify` | `{purpose, code}` → ok |
+| POST | `/v1/auth/otp/request` | `{email, purpose: "sign_in"}` → `{sent, expires_in, dev_code?}`; release delivery uses Resend. |
+| POST | `/v1/auth/otp/verify` | `{email, purpose: "sign_in", code, display_name?}` → access and refresh tokens. |
 | POST | `/v1/auth/password/reset` | `{email, otp, new_password}` |
 
 ## 2. KYC
@@ -37,7 +77,7 @@
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/v1/wallets` | list: `{id, currency, available_minor, held_minor, total_minor}` |
+| GET | `/v1/wallets` | Implemented list: `{id, currency, label, is_primary, status, available_minor, held_minor, total_minor}` |
 | GET | `/v1/wallets/{id}` | detail incl. status |
 | GET | `/v1/wallets/{id}/transactions` | paginated ledger statement (from gRPC `ListEntries`) |
 | GET | `/v1/wallets/{id}/holds` | open holds |
@@ -46,8 +86,8 @@
 
 | Method | Path | Description |
 |---|---|---|
-| POST | `/v1/transfers` | `{recipient_email_or_phone, amount_minor, currency, note}` + `Pin-Token` header. High value (> threshold) requires `Otp-Code` too. |
-| GET | `/v1/transfers/{id}` | status + journal reference |
+| POST | `/v1/transfers` | `{recipient_email_or_phone, amount_minor, currency, note}` + `Pin-Token` and `Idempotency-Key`. Recipients may be a verified email, legacy verified E.164 phone, or account UUID; email handles are case-insensitive. High-value `Otp-Code` is planned but not enforced. |
+| GET | `/v1/transfers/{id}` | Planned: status + journal reference. |
 
 ## 5. Merchant Checkout
 

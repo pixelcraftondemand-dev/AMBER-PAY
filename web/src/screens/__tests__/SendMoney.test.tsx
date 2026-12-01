@@ -99,6 +99,9 @@ describe('SendMoney — review, PIN, and submission', () => {
         return Promise.resolve({
           id: 'tx-9',
           status: 'COMPLETED',
+          journal_id: null,
+          fee_minor: 2_250,
+          tax_minor: 0,
           total_minor: 452_250,
         } satisfies TransferResponse);
       }

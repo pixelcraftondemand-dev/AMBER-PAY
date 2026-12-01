@@ -17,6 +17,8 @@ use std::time::Duration;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    anbarr_core_api::auth::validate_configuration().map_err(anyhow::Error::msg)?;
+
     let database_url = db::core_database_url_from_env();
     let pool = db::connect(&database_url).await?;
     db::run_migrations(&pool).await?;

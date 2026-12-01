@@ -1,6 +1,6 @@
-//! Authentication & sessions (goal 1 of docs/roadmap.md) — the server half
-//! of docs/authentication.md as it applies today: phone-first sign-in with
-//! single-use hashed OTPs (§10), access tokens (§3, 15-min HMAC stateless),
+//! Authentication & sessions (goal 1 of docs/roadmap.md): email-first sign-in
+//! with single-use hashed OTPs delivered by Resend, access tokens (§3,
+//! 15-min HMAC stateless),
 //! rotating refresh tokens stored hashed (§3), and reuse detection that
 //! revokes the whole session family on replay of a rotated token.
 //!
@@ -16,11 +16,11 @@ use crate::{ApiResult, AppState};
 use axum::extract::{FromRequestParts, State};
 use axum::http::request::Parts;
 use axum::Json;
-use chrono::Duration;
-use chrono::Utc;
+use chrono::{Duration, Utc};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::time::Duration as StdDuration;
 use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
@@ -40,6 +40,8 @@ const OTP_TTL: Duration = Duration::minutes(5);
 const OTP_MAX_ATTEMPTS: i32 = 5;
 /// OTP re-issue rate limit (§4: max ~3 per 10 min).
 const OTP_ISSUE_MAX: i64 = 3;
+const DEV_AUTH_SECRET: &str = "anbarr-dev-auth-secret-do-not-deploy";
+const AUTH_SECRET_MIN_BYTES: usize = 32;
 
 /// The authenticated principal. Extractors replace the old `x-anbarr-caller`
 /// dev header everywhere: handlers now take `caller: Caller` and never see
@@ -47,37 +49,106 @@ const OTP_ISSUE_MAX: i64 = 3;
 #[derive(Debug, Clone)]
 pub struct Caller {
     pub user_id: Uuid,
-    pub phone: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
 }
 
-/// OTP echo in dev. Delivery providers are a deployment concern (SMS gateway
-/// / WhatsApp sender per docs/authentication.md §12 open items); until one
-/// is configured, the code is written to the server log only when
-/// `ANBARR_DEV_OTP_LOG=1`, and returned in the response when
-/// `ANBARR_DEV_OTP_ECHO=1` — dev builds, never production.
+/// OTP echo is a test/development-only path; deployed builds always use Resend.
 fn otp_echo_enabled() -> bool {
-    std::env::var("ANBARR_DEV_OTP_ECHO").ok().as_deref() == Some("1")
+    cfg!(debug_assertions) && std::env::var("ANBARR_DEV_OTP_ECHO").ok().as_deref() == Some("1")
 }
 
-fn dev_otp_log_enabled() -> bool {
-    std::env::var("ANBARR_DEV_OTP_LOG").ok().as_deref() == Some("1")
+fn resend_configuration() -> Result<(String, String), &'static str> {
+    let api_key = std::env::var("RESEND_API_KEY").map_err(|_| "RESEND_API_KEY is required")?;
+    let from_email =
+        std::env::var("RESEND_FROM_EMAIL").map_err(|_| "RESEND_FROM_EMAIL is required")?;
+    if api_key.trim().is_empty() || from_email.trim().is_empty() {
+        return Err("Resend API key and sender address must not be empty");
+    }
+    Ok((api_key, from_email))
+}
+
+fn configured_auth_secret() -> Result<String, &'static str> {
+    resolve_auth_secret(
+        std::env::var("ANBARR_AUTH_SECRET").ok(),
+        cfg!(debug_assertions),
+    )
+}
+
+fn resolve_auth_secret(
+    secret: Option<String>,
+    allow_dev_fallback: bool,
+) -> Result<String, &'static str> {
+    let secret = match secret {
+        Some(secret) => secret,
+        None if allow_dev_fallback => DEV_AUTH_SECRET.to_string(),
+        None => return Err("ANBARR_AUTH_SECRET is required in release builds"),
+    };
+    validate_auth_secret(&secret)?;
+    Ok(secret)
+}
+
+fn validate_auth_secret(secret: &str) -> Result<(), &'static str> {
+    if secret.len() < AUTH_SECRET_MIN_BYTES {
+        return Err("ANBARR_AUTH_SECRET must be at least 32 bytes");
+    }
+    Ok(())
+}
+
+/// Validate startup configuration. Release builds must receive a secret from
+/// the deployment environment; the development fallback is debug-only.
+pub fn validate_configuration() -> Result<(), &'static str> {
+    configured_auth_secret()?;
+    if !cfg!(debug_assertions) {
+        resend_configuration()?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{normalize_email, resolve_auth_secret, validate_auth_secret, DEV_AUTH_SECRET};
+
+    #[test]
+    fn auth_secret_requires_at_least_32_bytes() {
+        assert!(validate_auth_secret(&"s".repeat(32)).is_ok());
+        assert!(validate_auth_secret(&"s".repeat(31)).is_err());
+    }
+
+    #[test]
+    fn release_configuration_rejects_missing_auth_secret() {
+        assert!(resolve_auth_secret(None, false).is_err());
+        assert_eq!(
+            resolve_auth_secret(None, true).as_deref(),
+            Ok(DEV_AUTH_SECRET)
+        );
+    }
+
+    #[test]
+    fn email_identity_is_trimmed_and_case_insensitive() {
+        assert_eq!(
+            normalize_email(" Ada.Example@Example.test ").expect("valid email"),
+            "ada.example@example.test"
+        );
+        assert!(normalize_email("not-an-email").is_err());
+    }
 }
 
 /// HMAC-SHA256 over the token with a server-side secret. Access tokens are
 /// `user_id.expiry_unix.sig` — stateless and verifiable without a DB hit;
 /// refresh tokens are 32 random bytes, opaque, and only ever stored hashed.
-fn signing_key() -> Vec<u8> {
-    let secret = std::env::var("ANBARR_AUTH_SECRET")
-        .unwrap_or_else(|_| "anbarr-dev-auth-secret-do-not-deploy".to_string());
+fn signing_key() -> Result<Vec<u8>, ApiError> {
+    let secret = configured_auth_secret()
+        .map_err(|_| ApiError::Unavailable("authentication service unavailable".to_string()))?;
     // Domain-separate from any future use of the same env var.
-    Sha256::digest(format!("anbarr.auth.v1.{secret}").as_bytes()).to_vec()
+    Ok(Sha256::digest(format!("anbarr.auth.v1.{secret}").as_bytes()).to_vec())
 }
 
-fn sign(data: &[u8]) -> Vec<u8> {
+fn sign(data: &[u8]) -> Result<Vec<u8>, ApiError> {
     let mut mac =
-        Hmac::<Sha256>::new_from_slice(&signing_key()).expect("hmac accepts any key length");
+        Hmac::<Sha256>::new_from_slice(&signing_key()?).expect("hmac accepts any key length");
     mac.update(data);
-    mac.finalize().into_bytes().to_vec()
+    Ok(mac.finalize().into_bytes().to_vec())
 }
 
 fn hash_token(token: &str) -> String {
@@ -97,36 +168,47 @@ pub struct TokenPair {
 /// covers all three fields. Safe to drop on the floor: a leaked access
 /// token dies within 15 minutes; refresh tokens are the durable half and
 /// are stored hashed server-side.
-fn mint_access_token(user_id: Uuid) -> (String, i64) {
+fn mint_access_token(user_id: Uuid) -> Result<(String, i64), ApiError> {
     use rand::RngCore;
     let exp = (Utc::now() + ACCESS_TTL).timestamp();
     let mut buf = [0u8; 8];
     rand::rngs::OsRng.fill_bytes(&mut buf);
     let nonce = hex::encode(buf);
     let payload = format!("{user_id}.{exp}.{nonce}");
-    let sig = hex::encode(sign(payload.as_bytes()));
-    (format!("{payload}.{sig}"), ACCESS_TTL.num_seconds())
+    let sig = hex::encode(sign(payload.as_bytes())?);
+    Ok((format!("{payload}.{sig}"), ACCESS_TTL.num_seconds()))
 }
 
 /// Verify an access token: parse, check expiry, check the MAC in constant
 /// time. Any failure is a bare 401 — no reason is disclosed.
-fn verify_access_token(token: &str) -> Option<Uuid> {
-    let (payload, sig_hex) = token.rsplit_once('.')?;
-    let (user_exp, nonce) = payload.rsplit_once('.')?;
-    let (user, exp_str) = user_exp.split_once('.')?;
-    let user = Uuid::parse_str(user).ok()?;
+fn verify_access_token(token: &str) -> Result<Option<Uuid>, ApiError> {
+    let Some((payload, sig_hex)) = token.rsplit_once('.') else {
+        return Ok(None);
+    };
+    let Some((user_exp, nonce)) = payload.rsplit_once('.') else {
+        return Ok(None);
+    };
+    let Some((user, exp_str)) = user_exp.split_once('.') else {
+        return Ok(None);
+    };
+    let Ok(user) = Uuid::parse_str(user) else {
+        return Ok(None);
+    };
     let _ = nonce; // covered by the MAC; not needed server-side
-    let exp: i64 = exp_str.parse().ok()?;
+    let Ok(exp) = exp_str.parse::<i64>() else {
+        return Ok(None);
+    };
     if Utc::now().timestamp() >= exp {
-        return None;
+        return Ok(None);
     }
-    let expected = sign(payload.as_bytes()); // raw MAC bytes
-    let given = hex::decode(sig_hex).ok()?; // decode the token's hex sig
-                                            // Constant-time comparison (docs/authentication.md preamble).
+    let expected = sign(payload.as_bytes())?; // raw MAC bytes
+    let Ok(given) = hex::decode(sig_hex) else {
+        return Ok(None);
+    };
     if expected.len() != given.len() || expected.ct_eq(&given).unwrap_u8() != 1 {
-        return None;
+        return Ok(None);
     }
-    Some(user)
+    Ok(Some(user))
 }
 
 /// POST /v1/auth/otp/request — mint + store a hashed single-use OTP. The
@@ -135,15 +217,15 @@ pub async fn request_otp(
     State(state): State<AppState>,
     Json(req): Json<OtpRequestRequest>,
 ) -> ApiResult<Json<OtpResponse>> {
-    let phone = normalize_phone(&req.phone)?;
+    let email = normalize_email(&req.email)?;
     let purpose = validate_purpose(&req.purpose)?;
 
     // Re-issue rate limit (docs/authentication.md §4: ~3 per 10 min).
     let recent: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM otp_codes
-         WHERE phone = $1 AND purpose = $2 AND created_at > now() - interval '10 minutes'",
+         WHERE email = $1 AND purpose = $2 AND created_at > now() - interval '10 minutes'",
     )
-    .bind(&phone)
+    .bind(&email)
     .bind(purpose)
     .fetch_one(&state.pool)
     .await?;
@@ -158,32 +240,81 @@ pub async fn request_otp(
     let mut buf = [0u8; 8];
     rand::rngs::OsRng.fill_bytes(&mut buf);
     let code = format!("{:06}", u64::from_be_bytes(buf) % 1_000_000);
+    let otp_id = Uuid::new_v4();
 
     sqlx::query(
-        "INSERT INTO otp_codes (id, phone, code_hash, purpose, expires_at)
+        "INSERT INTO otp_codes (id, email, code_hash, purpose, expires_at)
          VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
     )
-    .bind(Uuid::new_v4())
-    .bind(&phone)
+    .bind(otp_id)
+    .bind(&email)
     .bind(hash_token(&code))
     .bind(purpose)
     .bind(OTP_TTL.num_seconds() as f64)
     .execute(&state.pool)
     .await?;
 
-    // Dev delivery: log and/or echo. Production delivery (SMS/WhatsApp
-    // sender) lands with the provider integration — until then this flow
-    // is honest about being incomplete (docs/authentication.md §10).
-    if dev_otp_log_enabled() {
-        tracing::info!(%phone, purpose, "OTP issued (dev log)");
-    }
-    let dev_code = if otp_echo_enabled() { Some(code) } else { None };
+    let dev_code = if otp_echo_enabled() {
+        Some(code)
+    } else {
+        if let Err(error) = send_otp_email(&state, otp_id, &email, &code).await {
+            sqlx::query(
+                "UPDATE otp_codes SET consumed_at = now()
+                 WHERE id = $1 AND consumed_at IS NULL",
+            )
+            .bind(otp_id)
+            .execute(&state.pool)
+            .await?;
+            return Err(error);
+        }
+        None
+    };
 
     Ok(Json(OtpResponse {
         sent: true,
         expires_in: OTP_TTL.num_seconds(),
         dev_code,
     }))
+}
+
+#[derive(Serialize)]
+struct ResendEmail<'a> {
+    from: &'a str,
+    to: [&'a str; 1],
+    subject: &'static str,
+    text: String,
+}
+
+async fn send_otp_email(state: &AppState, otp_id: Uuid, email: &str, code: &str) -> ApiResult<()> {
+    let (api_key, from_email) = resend_configuration()
+        .map_err(|_| ApiError::Unavailable("OTP email delivery is not configured".to_string()))?;
+    let payload = ResendEmail {
+        from: &from_email,
+        to: [email],
+        subject: "Your AMBER PAY sign-in code",
+        text: format!(
+            "Your AMBER PAY sign-in code is {code}. It expires in 5 minutes. \
+             If you did not request this code, you can ignore this email."
+        ),
+    };
+    let response = state
+        .http_client
+        .post("https://api.resend.com/emails")
+        .bearer_auth(api_key)
+        .header("Idempotency-Key", otp_id.to_string())
+        .timeout(StdDuration::from_secs(10))
+        .json(&payload)
+        .send()
+        .await
+        .map_err(|_| ApiError::Unavailable("OTP email delivery is unavailable".to_string()))?;
+
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "Resend rejected OTP email");
+        return Err(ApiError::Unavailable(
+            "OTP email delivery is unavailable".to_string(),
+        ));
+    }
+    Ok(())
 }
 
 /// POST /v1/auth/otp/verify + POST /v1/auth/signin — verify the code, then
@@ -195,20 +326,20 @@ pub async fn verify_otp(
     State(state): State<AppState>,
     Json(req): Json<OtpVerifyRequest>,
 ) -> ApiResult<Json<TokenPair>> {
-    let phone = normalize_phone(&req.phone)?;
+    let email = normalize_email(&req.email)?;
     let purpose = validate_purpose(&req.purpose)?;
     let code = req.code.trim();
     if code.is_empty() {
         return Err(ApiError::Validation("code must not be empty".into()));
     }
 
-    // Single latest code for (phone, purpose): newest unconsumed row wins.
+    // Single latest code for (email, purpose): newest unconsumed row wins.
     let row: Option<(Uuid, String, i32)> = sqlx::query_as(
         "SELECT id, code_hash, attempts FROM otp_codes
-         WHERE phone = $1 AND purpose = $2 AND consumed_at IS NULL AND expires_at > now()
+         WHERE email = $1 AND purpose = $2 AND consumed_at IS NULL AND expires_at > now()
          ORDER BY created_at DESC LIMIT 1",
     )
-    .bind(&phone)
+    .bind(&email)
     .bind(purpose)
     .fetch_optional(&state.pool)
     .await?;
@@ -242,25 +373,33 @@ pub async fn verify_otp(
         return Err(ApiError::Unauthorized);
     }
 
-    // Burn the code — single use, purpose-bound, non-replayable.
-    sqlx::query("UPDATE otp_codes SET consumed_at = now() WHERE id = $1")
-        .bind(otp_id)
-        .execute(&state.pool)
-        .await?;
+    // Atomically burn the code so concurrent submissions cannot both mint a
+    // session from the same one-time credential.
+    let consumed: Option<(Uuid,)> = sqlx::query_as(
+        "UPDATE otp_codes SET consumed_at = now()
+         WHERE id = $1 AND consumed_at IS NULL AND expires_at > now()
+         RETURNING id",
+    )
+    .bind(otp_id)
+    .fetch_optional(&state.pool)
+    .await?;
+    if consumed.is_none() {
+        return Err(ApiError::Unauthorized);
+    }
 
     // Find-or-create the user (docs/authentication.md §10.1
     // shouldCreateUser: sign-in and registration are the same flow).
     let display_name = req.display_name.as_deref().map(str::trim).unwrap_or("");
     let user_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO users (id, phone, display_name)
+        "INSERT INTO users (id, email, display_name)
          VALUES ($1, $2, $3)
-         ON CONFLICT (phone) DO UPDATE SET display_name = CASE
+         ON CONFLICT (lower(email)) WHERE email IS NOT NULL DO UPDATE SET display_name = CASE
              WHEN excluded.display_name <> '' THEN excluded.display_name
              ELSE users.display_name END
          RETURNING id",
     )
     .bind(Uuid::new_v4())
-    .bind(&phone)
+    .bind(&email)
     .bind(display_name)
     .fetch_one(&state.pool)
     .await?;
@@ -289,7 +428,7 @@ async fn issue_session(state: &AppState, user_id: Uuid) -> ApiResult<TokenPair> 
     rand::rngs::OsRng.fill_bytes(&mut buf);
     let refresh = hex::encode(buf);
 
-    let (access, expires_in) = mint_access_token(user_id);
+    let (access, expires_in) = mint_access_token(user_id)?;
     sqlx::query(
         "INSERT INTO sessions (id, user_id, refresh_hash, expires_at, absolute_expires_at)
          VALUES ($1, $2, $3, now() + make_interval(secs => $4), now() + make_interval(secs => $5))",
@@ -387,12 +526,12 @@ pub async fn refresh(
     rand::rngs::OsRng.fill_bytes(&mut buf);
     let new_refresh = hex::encode(buf);
 
-    let (access, expires_in) = mint_access_token(user_id);
+    let (access, expires_in) = mint_access_token(user_id)?;
     let n = sqlx::query(
         "UPDATE sessions
          SET refresh_hash = $2, prev_hash = $3, last_refreshed_at = now(),
              expires_at = least(now() + make_interval(secs => $4), absolute_expires_at)
-         WHERE id = $1 AND revoked_at IS NULL AND expires_at > now()",
+         WHERE id = $1 AND refresh_hash = $3 AND revoked_at IS NULL AND expires_at > now()",
     )
     .bind(session_id)
     .bind(hash_token(&new_refresh))
@@ -467,24 +606,48 @@ impl FromRequestParts<AppState> for Caller {
             .filter(|t| !t.is_empty())
             .ok_or(ApiError::Unauthorized)?;
 
-        let user_id = verify_access_token(token).ok_or(ApiError::Unauthorized)?;
+        let user_id = verify_access_token(token)?.ok_or(ApiError::Unauthorized)?;
 
-        let row: Option<(Uuid, String, String)> =
-            sqlx::query_as("SELECT id, phone, status FROM users WHERE id = $1")
+        let row: Option<(Uuid, Option<String>, Option<String>, String)> =
+            sqlx::query_as("SELECT id, email, phone, status FROM users WHERE id = $1")
                 .bind(user_id)
                 .fetch_optional(&state.pool)
                 .await
                 .map_err(ApiError::from)?;
 
-        let (id, phone, status) = row.ok_or(ApiError::Unauthorized)?;
+        let (id, email, phone, status) = row.ok_or(ApiError::Unauthorized)?;
         if status == "suspended" {
             return Err(ApiError::Forbidden("account unavailable".to_string()));
         }
-        Ok(Caller { user_id: id, phone })
+        Ok(Caller {
+            user_id: id,
+            email,
+            phone,
+        })
     }
 }
 
 // --- validation helpers -----------------------------------------------------
+
+pub fn normalize_email(input: &str) -> Result<String, ApiError> {
+    let email = input.trim();
+    let Some((local, domain)) = email.split_once('@') else {
+        return Err(ApiError::Validation("email address is invalid".into()));
+    };
+    if !email.is_ascii()
+        || email.len() > 254
+        || local.is_empty()
+        || domain.is_empty()
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || !domain.contains('.')
+        || email.chars().any(char::is_whitespace)
+        || email.matches('@').count() != 1
+    {
+        return Err(ApiError::Validation("email address is invalid".into()));
+    }
+    Ok(email.to_ascii_lowercase())
+}
 
 /// E.164 normalization for SL numbers (mirrors web/src/lib/phone.ts):
 /// `076 123456` → `+23276123456`. Full numbers pass through as `+<digits>`.
@@ -508,7 +671,6 @@ pub fn normalize_phone(input: &str) -> Result<String, ApiError> {
 fn validate_purpose(p: &str) -> Result<&'static str, ApiError> {
     match p {
         "sign_in" => Ok("sign_in"),
-        "verify_phone" => Ok("verify_phone"),
         other => Err(ApiError::Validation(format!(
             "unsupported otp purpose {other}"
         ))),
@@ -519,7 +681,7 @@ fn validate_purpose(p: &str) -> Result<&'static str, ApiError> {
 
 #[derive(Debug, Deserialize)]
 pub struct OtpRequestRequest {
-    pub phone: String,
+    pub email: String,
     pub purpose: String,
 }
 
@@ -535,7 +697,7 @@ pub struct OtpResponse {
 
 #[derive(Debug, Deserialize)]
 pub struct OtpVerifyRequest {
-    pub phone: String,
+    pub email: String,
     pub purpose: String,
     pub code: String,
     /// Only meaningful on first sign-in (user does not exist yet).

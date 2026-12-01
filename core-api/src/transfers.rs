@@ -2,8 +2,8 @@
 //! path through the Core API. The flow is money-first, mirroring vault.rs:
 //!
 //! 1. Validate + authorize (session `Caller` + one-time `PinAuth` token).
-//! 2. Resolve the recipient: a phone handle that matches an existing user's
-//!    E.164 phone, else an on-ledger account UUID (advanced use).
+//! 2. Resolve the recipient: a verified email, legacy E.164 phone, or an
+//!    on-ledger account UUID (advanced use).
 //! 3. Post the transfer on the ledger (`PostTransfer`, fee computed in Rust
 //!    per architecture.md §F3 — 50 bps to the payer, banker's rounding).
 //! 4. Only then persist the `transfers` row (COMPLETED + journal id).
@@ -20,7 +20,7 @@
 //! extraction — the client re-verifies the PIN and gets a fresh token; this
 //! keeps a captured token worthless (one request, ever).
 
-use crate::auth::{normalize_phone, Caller};
+use crate::auth::{normalize_email, normalize_phone, Caller};
 use crate::error::ApiError;
 use crate::jobs;
 use crate::ledger::pb;
@@ -116,8 +116,32 @@ async fn resolve_recipient(
     handle: &str,
     currency: &str,
 ) -> Result<(Uuid, String, String), ApiError> {
-    // Phone path — never surface *which* check failed (no user enumeration):
-    // an unknown phone and a wallet-less user get the same 404 message.
+    // Email identity is verified by the sign-in OTP before it can be a
+    // recipient handle. Do not distinguish unknown users from empty wallets.
+    if let Ok(email) = normalize_email(handle) {
+        let row: Option<(String, Option<Uuid>)> = sqlx::query_as(
+            "SELECT u.display_name,
+                    (SELECT w.account_id FROM wallet_links w
+                     WHERE w.caller = u.id::text AND w.currency = $2
+                     ORDER BY w.is_primary DESC, w.created_at
+                     LIMIT 1)
+             FROM users u WHERE lower(u.email) = $1",
+        )
+        .bind(&email)
+        .bind(currency)
+        .fetch_optional(&state.pool)
+        .await?;
+        if let Some((name, account_id)) = row {
+            return match account_id {
+                Some(account_id) => Ok((account_id, email, name)),
+                None => Err(ApiError::NotFound(
+                    "recipient has no wallet for this currency yet".to_string(),
+                )),
+            };
+        }
+    }
+
+    // Phone path — only legacy, OTP-verified phone identities are stored.
     if let Ok(phone) = normalize_phone(handle) {
         let row: Option<(Uuid, String, Option<Uuid>)> = sqlx::query_as(
             "SELECT u.id, u.display_name,
@@ -178,11 +202,21 @@ pub async fn create_transfer(
     // The same key with a *different* request is a client bug: 409, never a
     // silent replay of the wrong payment.
     /// Replay/conflict fields: id, status, journal_id, fee, tax, amount,
-    /// currency, recipient (E.164 or account UUID, as stored).
-    type StoredTransfer = (Uuid, String, Option<Uuid>, i64, i64, i64, String, String);
+    /// currency, recipient handle (email, E.164 or account UUID), and note.
+    type StoredTransfer = (
+        Uuid,
+        String,
+        Option<Uuid>,
+        i64,
+        i64,
+        i64,
+        String,
+        String,
+        String,
+    );
     let existing: Option<StoredTransfer> = sqlx::query_as(
         "SELECT id, status, journal_id, fee_minor, tax_minor,
-                amount_minor, currency, recipient_phone
+                amount_minor, currency, recipient_handle, note
          FROM transfers WHERE user_id = $1 AND idempotency_key = $2",
     )
     .bind(caller.user_id)
@@ -198,12 +232,18 @@ pub async fn create_transfer(
         amount_minor,
         stored_currency,
         stored_recipient,
+        stored_note,
     )) = existing
     {
-        let same_recipient = normalize_phone(&req.recipient_email_or_phone)
-            .map(|p| p == stored_recipient)
-            .unwrap_or_else(|_| req.recipient_email_or_phone.trim() == stored_recipient);
-        if amount_minor != req.amount_minor || stored_currency != currency || !same_recipient {
+        let requested_recipient = normalize_email(&req.recipient_email_or_phone)
+            .or_else(|_| normalize_phone(&req.recipient_email_or_phone))
+            .unwrap_or_else(|_| req.recipient_email_or_phone.trim().to_string());
+        let same_recipient = requested_recipient == stored_recipient;
+        if amount_minor != req.amount_minor
+            || stored_currency != currency
+            || !same_recipient
+            || stored_note != note
+        {
             return Err(ApiError::Conflict(
                 "Idempotency-Key was already used for a different transfer".into(),
             ));
@@ -238,7 +278,7 @@ pub async fn create_transfer(
         )));
     }
 
-    let (payee_account, recipient_phone, recipient_name) =
+    let (payee_account, recipient_handle, recipient_name) =
         resolve_recipient(&state, &req.recipient_email_or_phone, &currency).await?;
     if payee_account == wallet {
         return Err(ApiError::Validation(
@@ -280,17 +320,19 @@ pub async fn create_transfer(
     // Persist after the money moved (crash between here and the insert →
     // the retry replays the same ledger journal — no double debit).
     let transfer_id = Uuid::new_v4();
+    let recipient_phone = normalize_phone(&recipient_handle).unwrap_or_default();
     sqlx::query(
         "INSERT INTO transfers
-             (id, user_id, wallet_account_id, recipient_phone, recipient_name,
+             (id, user_id, wallet_account_id, recipient_phone, recipient_handle, recipient_name,
               recipient_account_id, amount_minor, currency, fee_minor, tax_minor,
               total_minor, journal_id, status, note, idempotency_key)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'COMPLETED', $13, $14)",
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'COMPLETED', $14, $15)",
     )
     .bind(transfer_id)
     .bind(caller.user_id)
     .bind(wallet)
     .bind(&recipient_phone)
+    .bind(&recipient_handle)
     .bind(&recipient_name)
     .bind(payee_account)
     .bind(req.amount_minor)

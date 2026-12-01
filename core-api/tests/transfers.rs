@@ -13,14 +13,14 @@ use common::{create_funded_wallet, harness, new_caller, request_json, request_js
 use serde_json::{json, Value};
 
 /// Sign both parties in, link wallets, fund the sender's SLE wallet, and set
-/// the sender's PIN. Returns (token, sender phone, recipient phone).
+/// the sender's PIN. Returns (token, sender email, recipient email).
 async fn setup_two_parties(
     tag: &str,
     funding_minor: i64,
 ) -> (common::TestHarness, String, String, String) {
     let h = harness(tag).await;
-    let (sender_phone, sender_token) = new_caller(&h.app, "Sender").await;
-    let (recipient_phone, recipient_token) = new_caller(&h.app, "Recipient").await;
+    let (sender_email, sender_token) = new_caller(&h.app, "Sender").await;
+    let (recipient_email, recipient_token) = new_caller(&h.app, "Recipient").await;
 
     // Recipient links a wallet first (receives), then the sender's wallet is
     // created + funded and linked (it becomes their primary automatically).
@@ -63,7 +63,7 @@ async fn setup_two_parties(
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    (h, sender_token, sender_phone, recipient_phone)
+    (h, sender_token, sender_email, recipient_email)
 }
 
 /// Verify the PIN and return the one-time pin_token (docs/api.md §1).
@@ -91,7 +91,7 @@ fn transfer_body(recipient: &str, amount_minor: i64) -> Value {
 
 #[tokio::test]
 async fn transfer_moves_money_end_to_end() {
-    let (h, token, sender_phone, recipient) = setup_two_parties("transfers_t1", 500_000).await;
+    let (h, token, sender_email, recipient) = setup_two_parties("transfers_t1", 500_000).await;
 
     let key = uuid::Uuid::new_v4().to_string();
     let pt = pin_token(&h, &token).await;
@@ -129,14 +129,12 @@ async fn transfer_moves_money_end_to_end() {
         request_json(&h.app, "GET", "/v1/wallets", Some(&recipient_token), None).await;
     assert_eq!(rwallets[0]["available_minor"], 121_000, "{rwallets}");
 
-    // A COMPLETED row was persisted, linked to the sender. users.phone is
-    // the normalized E.164 form (+232…), not the 076… the client sent.
-    let sender_e164 = format!("+232{}", &sender_phone[1..]);
+    // A COMPLETED row was persisted and linked to the sender's verified email.
     let row: (String, i64, i64) = sqlx::query_as(
         "SELECT status, amount_minor, fee_minor FROM transfers
-         WHERE user_id = (SELECT id FROM users WHERE phone = $1)",
+         WHERE user_id = (SELECT id FROM users WHERE email = $1)",
     )
-    .bind(&sender_e164)
+    .bind(&sender_email)
     .fetch_one(&h.core_pool)
     .await
     .expect("transfer row");
@@ -168,12 +166,13 @@ async fn transfer_replays_the_same_key() {
     // Retry with the SAME key: replayed verbatim, no new row, no double
     // debit. The pin_token is one-time, so the retry legitimately omits it —
     // idempotent replays must not require a fresh PIN (docs/api.md §2).
+    let normalized_recipient = recipient.to_ascii_uppercase();
     let (status, replay) = request_json_with_headers(
         &h.app,
         "POST",
         "/v1/transfers",
         Some(&token),
-        Some(transfer_body(&recipient, 10_000)),
+        Some(transfer_body(&normalized_recipient, 10_000)),
         &[("idempotency-key", key.as_str())],
     )
     .await;
@@ -220,6 +219,19 @@ async fn transfer_same_key_different_body_is_conflict() {
             ("idempotency-key", key.as_str()),
             ("pin-token", pt.as_str()),
         ],
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    let mut different_note = transfer_body(&recipient, 10_000);
+    different_note["note"] = json!("different note");
+    let (status, body) = request_json_with_headers(
+        &h.app,
+        "POST",
+        "/v1/transfers",
+        Some(&token),
+        Some(different_note),
+        &[("idempotency-key", key.as_str())],
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "{body}");

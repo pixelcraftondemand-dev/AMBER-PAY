@@ -210,15 +210,15 @@ pub async fn harness(tag: &str) -> TestHarness {
     }
 }
 
-/// Issue an access token by walking the real flow: OTP request (code echoed
-/// in dev) → OTP verify → token pair.
-pub async fn sign_in(app: &axum::Router, phone: &str, display_name: &str) -> (String, String) {
+/// Issue an access token by walking the real flow: email OTP request (code
+/// echoed in dev) → OTP verify → token pair.
+pub async fn sign_in(app: &axum::Router, email: &str, display_name: &str) -> (String, String) {
     let (status, body) = request_json(
         app,
         "POST",
         "/v1/auth/otp/request",
         None,
-        Some(json!({ "phone": phone, "purpose": "sign_in" })),
+        Some(json!({ "email": email, "purpose": "sign_in" })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -232,7 +232,7 @@ pub async fn sign_in(app: &axum::Router, phone: &str, display_name: &str) -> (St
         "POST",
         "/v1/auth/otp/verify",
         None,
-        Some(json!({ "phone": phone, "purpose": "sign_in", "code": code, "display_name": display_name })),
+        Some(json!({ "email": email, "purpose": "sign_in", "code": code, "display_name": display_name })),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -248,20 +248,19 @@ pub async fn sign_in(app: &axum::Router, phone: &str, display_name: &str) -> (St
     )
 }
 
-/// Unique SL phone per call: tests must never share a phone — OTP codes are
-/// keyed per (phone, purpose), and the newest code would win across tests.
-fn unique_phone() -> String {
+/// Unique email per caller; OTP codes are keyed by (email, purpose).
+fn unique_email() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static N: AtomicU32 = AtomicU32::new(1);
     let n = N.fetch_add(1, Ordering::SeqCst);
-    format!("076{n:06}") // 9 digits starting with 0 → +23276xxxxx
+    format!("caller{n}@example.test")
 }
 
-/// A signed-in caller: phone + access token.
+/// A signed-in caller: verified email + access token.
 pub async fn new_caller(app: &axum::Router, display_name: &str) -> (String, String) {
-    let phone = unique_phone();
-    let token = sign_in(app, &phone, display_name).await.0;
-    (phone, token)
+    let email = unique_email();
+    let token = sign_in(app, &email, display_name).await.0;
+    (email, token)
 }
 
 pub async fn request_json(

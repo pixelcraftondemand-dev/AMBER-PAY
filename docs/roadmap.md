@@ -10,7 +10,7 @@ Ground truth: `production-readiness.md` §2 (implementation gaps),
 
 | # | Goal | Status | Why now |
 |---|---|---|---|
-| 1 | **Authentication & sessions for the Core API** — phone-first sign-in with OTP, sessions (access + rotating refresh), authenticated caller identity replacing the `x-amber-caller` dev header | ⏳ in progress | Unblocks everything public; the header is a dev-only configuration (`README.md` warns not to deploy) |
+| 1 | **Authentication & sessions for the Core API** — email-first OTP via Resend, sessions (access + rotating refresh), authenticated caller identity replacing the `x-amber-caller` dev header | ⏳ in progress | Unblocks everything public; release delivery still needs Resend credentials and a verified sender domain |
 | 2 | **Transaction PIN + step-up** — `POST /v1/auth/pin/verify` (2-min `pin_token`), enforced on money-movement endpoints per `docs/api.md` §1 and `docs/vault.md` §2 | ⛔ | Vault contract already requires `Pin-Token`; the web client (`web/src/api/pin.ts`) already expects it |
 | 3 | **P2P transfers end to end** — `POST /v1/transfers` posting the ledger payment via gRPC with idempotency; wire `SendMoney` + `useTransferSubmit` (currently an honest stub) | ⛔ | Flagship journey; first non-hold money path through the Core API |
 | 4 | **Transaction history API** — `GET /v1/transactions` (+ detail) backed by ledger journals, paginated | ⛔ | `Activity` and `TransactionDetail` screens exist with nothing real to read; small and makes the app real |
