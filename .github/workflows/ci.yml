@@ -135,4 +135,4 @@ jobs:
       - name: Install Gitleaks CLI
         run: go install github.com/gitleaks/gitleaks/v8@v8.30.1
       - name: gitleaks — full git history
-        run: "$HOME/go/bin/gitleaks" git --exit-code --redact --log-opts="--all --full-history" .
+        run: $HOME/go/bin/gitleaks git --exit-code --redact --log-opts="--all --full-history" .
