@@ -40,7 +40,10 @@ describe('apiRequest — headers the Core API contract requires', () => {
 
   it('omits auth headers when not provided', async () => {
     fetchMock.mockResolvedValue(jsonResponse({ ok: true }));
-    await apiRequest('/auth/login', { method: 'POST', body: { email: 'a@b.c' } });
+    await apiRequest('/auth/otp/request', {
+      method: 'POST',
+      body: { email: 'caller@example.test', purpose: 'sign_in' },
+    });
     const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     const headers = init.headers as Record<string, string>;
     expect(headers['Authorization']).toBeUndefined();
@@ -79,7 +82,7 @@ describe('apiRequest — error contract (problem+json)', () => {
         headers: { 'Retry-After': '30' },
       }),
     );
-    const err = (await apiRequest('/auth/login', { method: 'POST' }).catch((e) => e)) as ApiError;
+    const err = (await apiRequest('/auth/otp/request', { method: 'POST' }).catch((e) => e)) as ApiError;
     expect(err.status).toBe(429);
     expect(err.retryAfter).toBe(30);
   });

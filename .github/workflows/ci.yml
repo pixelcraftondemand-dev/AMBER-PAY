@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # main = release (protected, PRs only); staging = pre-review integration
+    # where feature branches land first and the AI review runs (see
+    # docs/engineering-standards.md §4).
+    branches: [main, staging]
   pull_request:
 
 concurrency:
@@ -34,18 +37,20 @@ jobs:
     name: check + tests
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: postgres://amber:amber_dev@localhost:5432/amber?sslmode=disable
+      DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
+      CORE_TEST_DATABASE_PORT: "5432"
+      RUST_TEST_THREADS: "1"
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: amber
-          POSTGRES_PASSWORD: amber_dev
-          POSTGRES_DB: amber
+          POSTGRES_USER: anbarr
+          POSTGRES_PASSWORD: anbarr_dev
+          POSTGRES_DB: anbarr
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U amber -d amber"
+          --health-cmd "pg_isready -U anbarr -d anbarr"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -78,18 +83,20 @@ jobs:
     name: coverage (core modules >= 85%)
     runs-on: ubuntu-latest
     env:
-      DATABASE_URL: postgres://amber:amber_dev@localhost:5432/amber?sslmode=disable
+      DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
+      CORE_TEST_DATABASE_PORT: "5432"
+      RUST_TEST_THREADS: "1"
     services:
       postgres:
         image: postgres:16
         env:
-          POSTGRES_USER: amber
-          POSTGRES_PASSWORD: amber_dev
-          POSTGRES_DB: amber
+          POSTGRES_USER: anbarr
+          POSTGRES_PASSWORD: anbarr_dev
+          POSTGRES_DB: anbarr
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U amber -d amber"
+          --health-cmd "pg_isready -U anbarr -d anbarr"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
@@ -122,6 +129,10 @@ jobs:
       - uses: taiki-e/install-action@cargo-audit
       - name: cargo audit (fail on High/Critical, per .cargo/audit.toml)
         run: cargo audit
-      - uses: taiki-e/install-action@gitleaks
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25"
+      - name: Install Gitleaks CLI
+        run: go install github.com/gitleaks/gitleaks/v8@v8.30.1
       - name: gitleaks — full git history
-        run: gitleaks git --exit-code --redact --log-opts="--all --full-history" .
+        run: $HOME/go/bin/gitleaks git --exit-code --redact --log-opts="--all --full-history" .

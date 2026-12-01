@@ -1,7 +1,8 @@
 # AMBER PAY — Authentication & Session Design
 
-Owned by the Java Core API (`app` schema); the React SPA is the primary
-client. Rules that are absolute:
+The Rust Core API currently owns the implemented `app`-schema authentication
+routes; the design below also records planned controls not yet implemented.
+The React SPA is the primary client. Rules that are absolute:
 
 - Never store plaintext passwords, PINs, OTPs, or recovery codes.
 - Never log authentication secrets.
@@ -13,6 +14,15 @@ client. Rules that are absolute:
 Password hashing: **Argon2id** (OWASP-recommended; memory-hard against GPU
 cracking). PINs: Argon2id with separate salts/parameters. OTPs: single-use,
 TTL ≈ 5 min, stored hashed. Recovery codes: stored hashed, shown once.
+
+**Current sign-in implementation:** email-first, six-digit OTP via Resend.
+`ANBARR_AUTH_SECRET` must be at least 32 bytes in release builds.
+`RESEND_API_KEY` and `RESEND_FROM_EMAIL` are required at release startup, and
+the sender domain must be verified with Resend. `ANBARR_DEV_OTP_ECHO=1` is
+available only in debug builds for tests/development. Phone is optional on
+email-created accounts and is not linked or used as a transfer recipient
+unless separately verified; legacy phone-only accounts are not automatically
+linked to email identities.
 
 ---
 
@@ -80,6 +90,9 @@ delays; no lockout countdown disclosure beyond `Retry-After`).
 - **Access tokens**: short-lived (15 min), in memory (React) or HttpOnly
   cookies (web). Not in localStorage when avoidable; if bearer-in-header is
   used, tokens live in memory only.
+- **Signing secret**: release builds require `ANBARR_AUTH_SECRET` at startup,
+  at least 32 bytes. The fixed development fallback is available only in
+  debug builds and must never be used for a deployed service.
 - **Refresh tokens**: rotating — every refresh issues a new refresh token and
   revokes the old; reuse of a revoked token (token theft signal) revokes the
   whole session family and triggers `SESSION_REUSE_DETECTED` + freeze review.
@@ -164,16 +177,13 @@ step-up for the next 24 h.
 `RECOVERY_CODE_USED`. Full audit design (tamper-resistance, retention) in
 `docs/security-controls.md` §4.
 
-## 10. WhatsApp phone sign-in (strict device policy)
+## 10. Legacy WhatsApp phone sign-in design (not implemented)
 
-**Status: built, staged.** Email OTP is the live default channel (free via
-Supabase's built-in mailer; upgrade to a free-tier SMTP provider — Brevo
-300/day, Resend 100/day — to lift the ~4/hour built-in cap). WhatsApp is the
-desired mobile-first channel for Sierra Leone (high WhatsApp penetration, no
-per-message cost to the user) but delivery requires a **Twilio WhatsApp
-sender** (paid); the client ships with the flow complete and the toggle
-available, reporting honestly that phone sign-in is not enabled until the
-sender is configured.
+This earlier design is retained for reference only. The current backend does
+not implement WhatsApp/Supabase phone sign-in or strict server-side device
+binding. The selected delivery provider is Resend for email OTP; phone-based
+sign-in and verification remain out of scope until a separate delivery and
+identity policy is approved.
 
 ### 10.1 Flow
 
@@ -250,5 +260,5 @@ enforce the server half when it lands:
 - Passkeys/WebAuthn rollout order (feature-flag gated).
 - Login notification channel default (push/SMS/email) — customer preference
   UX in `docs/ux-flows.md`.
-- OTP delivery provider selection (SMS gateway) —
-  `REGULATORY_REVIEW_REQUIRED` for any telecom-related requirements.
+- Resend production setup: verified sender domain, API key, delivery and
+  bounce monitoring; no real delivery has been enabled in this repository.
