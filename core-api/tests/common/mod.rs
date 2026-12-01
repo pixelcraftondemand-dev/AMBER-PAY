@@ -143,9 +143,18 @@ async fn ledger_stack(schema: &str) -> (PgPool, LedgerClient) {
 /// Core-side harness: a dedicated core database per binary (the real
 /// boundary — this is the database the Core API owns).
 async fn core_pool(db_name: &str) -> PgPool {
+    let port = std::env::var("CORE_TEST_DATABASE_PORT")
+        .map(|value| {
+            value
+                .parse::<u16>()
+                .expect("CORE_TEST_DATABASE_PORT must be a valid TCP port")
+        })
+        .unwrap_or(5433);
     let admin = PgPoolOptions::new()
         .max_connections(1)
-        .connect("postgres://anbarr:anbarr_dev@localhost:5433/postgres?sslmode=disable")
+        .connect(&format!(
+            "postgres://anbarr:anbarr_dev@localhost:{port}/postgres?sslmode=disable"
+        ))
         .await
         .expect("connect admin postgres");
     // Postgres has no CREATE DATABASE IF NOT EXISTS; ignore the duplicate
@@ -161,7 +170,7 @@ async fn core_pool(db_name: &str) -> PgPool {
         .expect("create core test database");
     admin.close().await;
 
-    let url = format!("postgres://anbarr:anbarr_dev@localhost:5433/{db_name}?sslmode=disable");
+    let url = format!("postgres://anbarr:anbarr_dev@localhost:{port}/{db_name}?sslmode=disable");
     let pool = PgPoolOptions::new()
         .max_connections(5)
         .connect(&url)

@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
+      CORE_TEST_DATABASE_PORT: "5432"
       RUST_TEST_THREADS: "1"
     services:
       postgres:
@@ -83,6 +84,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       DATABASE_URL: postgres://anbarr:anbarr_dev@localhost:5432/anbarr?sslmode=disable
+      CORE_TEST_DATABASE_PORT: "5432"
       RUST_TEST_THREADS: "1"
     services:
       postgres:
@@ -127,6 +129,10 @@ jobs:
       - uses: taiki-e/install-action@cargo-audit
       - name: cargo audit (fail on High/Critical, per .cargo/audit.toml)
         run: cargo audit
-      - uses: taiki-e/install-action@gitleaks
+      - uses: actions/setup-go@v6
+        with:
+          go-version: "1.25"
+      - name: Install Gitleaks CLI
+        run: go install github.com/gitleaks/gitleaks/v8@v8.30.1
       - name: gitleaks — full git history
-        run: gitleaks git --exit-code --redact --log-opts="--all --full-history" .
+        run: "$HOME/go/bin/gitleaks" git --exit-code --redact --log-opts="--all --full-history" .
