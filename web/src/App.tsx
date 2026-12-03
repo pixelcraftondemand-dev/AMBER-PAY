@@ -11,17 +11,24 @@ import { WalletDetail } from './screens/WalletDetail';
 import { Wallets } from './screens/Wallets';
 import { Beneficiaries } from './screens/Beneficiaries';
 import { Placeholder } from './screens/Placeholder';
+import { SignIn } from './screens/SignIn';
+import { useAuth } from './lib/AuthContext';
+import type { PropsWithChildren } from 'react';
+import { useLocation } from 'react-router-dom';
 
-/**
- * No authentication layer right now: sign-in was removed with Supabase Auth
- * and nothing protects these routes yet (see docs/authentication.md for the
- * design that will replace it). Do NOT deploy this configuration anywhere
- * public — there is no login, no session, and no user identity.
- */
+function ProtectedRoute({ children }: PropsWithChildren) {
+  const { authenticated, loading } = useAuth();
+  const location = useLocation();
+  if (loading) return null;
+  if (!authenticated) return <Navigate to="/signin" state={{ from: location.pathname }} replace />;
+  return children;
+}
+
 export function App() {
   return (
     <Routes>
-      <Route element={<Layout />}>
+      <Route path="/signin" element={<SignIn />} />
+      <Route element={<ProtectedRoute><Layout /></ProtectedRoute>}>
         <Route path="/" element={<Navigate to="/home" replace />} />
         <Route path="/home" element={<Home />} />
         <Route path="/activity" element={<Activity />} />

@@ -26,6 +26,14 @@ require `Authorization: Bearer <access_token>` unless stated otherwise.
 | POST | `/v1/auth/logout` | `{refresh_token}` → `{ok: true}`. | Implemented |
 | POST | `/v1/auth/pin/set` | Bearer auth; `{pin, current_pin?}` → `{ok: true}`. | Implemented; initial set does not yet require OTP |
 | POST | `/v1/auth/pin/verify` | Bearer auth; `{pin}` → `{pin_token, expires_in}`. | Implemented |
+| GET | `/v1/merchants` | Bearer auth → the caller's merchant profile. | Implemented |
+| POST | `/v1/merchants` | Bearer auth; `{name}` → merchant profile. | Implemented |
+| POST | `/v1/merchants/{id}/api-keys` | Bearer auth; `{environment, scopes}` → API key once. Sandbox and production keys are separated. | Implemented |
+| POST | `/v1/checkouts` | Sandbox X-API-Key; wallet-funded checkout with merchant idempotency key → hold and checkout URL. | Implemented; wallet only |
+| GET | `/v1/checkouts/{id}` | X-API-Key with `checkouts:read` → checkout status. | Implemented |
+| POST | `/v1/checkouts/{id}/confirm` | Bearer auth + Pin-Token + Idempotency-Key → capture hold. | Implemented |
+| POST | `/v1/checkouts/{id}/cancel` | X-API-Key with `checkouts:write` + Idempotency-Key → release hold. | Implemented |
+| POST | `/v1/checkouts/{id}/refund` | X-API-Key with `refunds:write` + Idempotency-Key → partial/full refund. | Implemented |
 | GET | `/v1/wallets` | Bearer auth → array of `{id, currency, label, is_primary, status, available_minor, held_minor, total_minor}`. | Implemented |
 | POST | `/v1/wallets` | Bearer auth; `{account_id, label?, primary?}` → one wallet object as above. | Implemented, but the account is only checked for existence, not caller ownership; do not enable until ownership is verified |
 | GET | `/v1/vault/goals` | Bearer auth → array of goals with `locks` (`hold_id`, `amount_minor`, `locked_at`, `released_at`). | Implemented, but not safe to wire yet |

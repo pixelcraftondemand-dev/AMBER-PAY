@@ -9,6 +9,7 @@ import { ScreenState } from '../components/ScreenState';
 import { BeneficiaryPicker } from '../components/BeneficiaryPicker';
 import { useTransferSubmit } from '../hooks/useTransferSubmit';
 import { useOnline } from '../hooks/useOnline';
+import { getAccessToken } from '../lib/auth-session';
 
 type Step =
   | { kind: 'recipient' }
@@ -24,7 +25,7 @@ export function SendMoney() {
   // PIN authorization goes through the Core API; while it's unreachable the
   // flow lands in its honest pending/error states.
   const { state: submitState, submit, retry, startOver, pinToken } = useTransferSubmit(
-    null,
+    getAccessToken(),
     verifyPin,
   );
 

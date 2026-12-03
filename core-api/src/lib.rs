@@ -20,10 +20,12 @@
 
 pub mod ai;
 pub mod auth;
+pub mod checkouts;
 pub mod db;
 pub mod error;
 pub mod jobs;
 pub mod ledger;
+pub mod merchants;
 pub mod pin;
 pub mod transfers;
 pub mod vault;
@@ -129,6 +131,36 @@ pub fn create_app(state: AppState) -> axum::Router {
         // --- Transaction PIN (docs/authentication.md §5) -------------------
         .route("/v1/auth/pin/set", axum::routing::post(pin::set_pin))
         .route("/v1/auth/pin/verify", axum::routing::post(pin::verify_pin))
+        // --- Merchant identity & API keys ---------------------------------
+        .route(
+            "/v1/merchants",
+            axum::routing::get(merchants::get_my_merchant).post(merchants::create_merchant),
+        )
+        .route(
+            "/v1/merchants/:id/api-keys",
+            axum::routing::post(merchants::create_api_key),
+        )
+        // --- Merchant checkout ---------------------------------------------
+        .route(
+            "/v1/checkouts",
+            axum::routing::post(checkouts::create_checkout),
+        )
+        .route(
+            "/v1/checkouts/:id",
+            axum::routing::get(checkouts::get_checkout),
+        )
+        .route(
+            "/v1/checkouts/:id/confirm",
+            axum::routing::post(checkouts::confirm_checkout),
+        )
+        .route(
+            "/v1/checkouts/:id/cancel",
+            axum::routing::post(checkouts::cancel_checkout),
+        )
+        .route(
+            "/v1/checkouts/:id/refund",
+            axum::routing::post(checkouts::refund_checkout),
+        )
         // --- Wallets & vault -----------------------------------------------
         .route(
             "/v1/wallets",
