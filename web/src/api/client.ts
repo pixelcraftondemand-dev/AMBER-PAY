@@ -1,4 +1,10 @@
 import type { ApiErrorBody } from './types';
+import {
+  clearSession,
+  getAccessToken,
+  getRefreshToken,
+  setSession,
+} from '../lib/auth-session';
 
 /** Thrown for every failed request. Never leaks internals: the message shown
  *  to the user is the server's safe message, and `request_id` enables support
@@ -37,8 +43,9 @@ const BASE: string = import.meta.env.VITE_API_BASE_URL ?? '/v1';
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const { method = 'GET', body, token, idempotencyKey, pinToken, otpCode, headers } = opts;
   const h: Record<string, string> = { ...headers };
+  const effectiveToken = token === undefined ? getAccessToken() : token;
   if (body !== undefined) h['Content-Type'] = 'application/json';
-  if (token) h['Authorization'] = `Bearer ${token}`;
+  if (effectiveToken) h['Authorization'] = `Bearer ${effectiveToken}`;
   if (idempotencyKey) h['Idempotency-Key'] = idempotencyKey;
   if (pinToken) h['Pin-Token'] = pinToken;
   if (otpCode) h['Otp-Code'] = otpCode;
@@ -50,6 +57,42 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
       headers: h,
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
+
+    if (
+      res.status === 401 &&
+      effectiveToken &&
+      path !== '/auth/refresh' &&
+      path !== '/auth/logout'
+    ) {
+      const refreshToken = getRefreshToken();
+      if (refreshToken) {
+        const refreshRes = await fetch(`${BASE}/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: refreshToken }),
+        });
+        if (refreshRes.ok) {
+          const pair = (await refreshRes.json()) as {
+            access_token: string;
+            refresh_token: string;
+            expires_in: number;
+          };
+          setSession({
+            accessToken: pair.access_token,
+            refreshToken: pair.refresh_token,
+            expiresIn: pair.expires_in,
+          });
+          h['Authorization'] = `Bearer ${pair.access_token}`;
+          res = await fetch(`${BASE}${path}`, {
+            method,
+            headers: h,
+            body: body !== undefined ? JSON.stringify(body) : undefined,
+          });
+        } else {
+          clearSession();
+        }
+      }
+    }
   } catch {
     // Network failure: the request outcome is UNKNOWN server-side. The UI must
     // not tell the user "failed" — it stays pending and retries with the SAME

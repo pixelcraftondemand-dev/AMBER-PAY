@@ -254,11 +254,21 @@ impl OrangeMoneySource {
 }
 
 /// Where statement lines come from. The real rail adapters are modeled here;
-/// the stub remains for simple local pipeline tests and smoke runs.
+/// the stub remains for simple local pipeline tests and smoke runs, and the
+/// sandbox source (docs/providers-webhooks.md §3) drives the full §50
+/// scenario matrix (success / failure / pending / timeout / duplicate
+/// webhook / refund / outage) with `SANDBOX_PAYMENT`-labeled references.
 #[derive(Debug, Clone)]
 pub enum RailStatementSource {
-    Stub { lines: Vec<StatementLine> },
-    OrangeMoney { source: OrangeMoneySource },
+    Stub {
+        lines: Vec<StatementLine>,
+    },
+    OrangeMoney {
+        source: OrangeMoneySource,
+    },
+    Sandbox {
+        sandbox: crate::sandbox::SandboxSource,
+    },
 }
 
 impl RailStatementSource {
@@ -285,6 +295,13 @@ impl RailStatementSource {
                 }
                 Ok(source.lines_in_window(currency, since, until))
             }
+            RailStatementSource::Sandbox { sandbox } => Ok(sandbox
+                .lines
+                .iter()
+                .filter(|line| line.currency == currency)
+                .filter(|line| line.occurred_at >= since && line.occurred_at < until)
+                .cloned()
+                .collect()),
         }
     }
 }
@@ -340,10 +357,13 @@ impl ReconcileService {
         until: DateTime<Utc>,
     ) -> Result<Vec<LedgerRef>, ReconcileError> {
         let rows = sqlx::query_as::<_, (Uuid, String, String, i64, DateTime<Utc>)>(
+            // Sign convention: the platform view (+ = platform received),
+            // matching `StatementLine.amount_minor`. An inbound payment debits
+            // the rail_bridge (source of funds), so debit = +, credit = −.
             "SELECT j.id,
                     j.payment_code,
                     j.type,
-                    CASE WHEN e.direction = 'credit' THEN e.amount_minor ELSE -e.amount_minor END,
+                    CASE WHEN e.direction = 'debit' THEN e.amount_minor ELSE -e.amount_minor END,
                     j.created_at
              FROM journals j
              JOIN entries e ON e.journal_id = j.id
@@ -403,8 +423,10 @@ impl ReconcileService {
             return Ok(None);
         }
         let movement: i64 = sqlx::query_scalar(
+            // Platform view, matching `StatementLine` and `fetch_ledger_refs`:
+            // debit = + (platform received), credit = − (platform paid out).
             "SELECT COALESCE(
-                      SUM(CASE WHEN e.direction = 'credit' THEN e.amount_minor ELSE -e.amount_minor END),
+                      SUM(CASE WHEN e.direction = 'debit' THEN e.amount_minor ELSE -e.amount_minor END),
                       0)::bigint
              FROM entries e
              JOIN accounts a ON a.id = e.account_id

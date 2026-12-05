@@ -270,7 +270,10 @@ impl LedgerEngine {
         }
 
         let spec = JournalSpec {
-            journal_type: JournalType::Capture,
+            // A capture settles a checkout into the merchant account. It must
+            // be classified as a checkout journal so the Core API can issue
+            // partial/full refunds through the ledger refund engine.
+            journal_type: JournalType::Checkout,
             currency: hold.currency,
             origin: req.origin,
             legs: vec![
