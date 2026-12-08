@@ -29,4 +29,11 @@ public class SandboxMobileMoneyRail implements MobileMoneyRail {
         return new Collection("SANDBOX-" + UUID.nameUUIDFromBytes(
             ("collect:" + request.idempotencyKey()).getBytes(StandardCharsets.UTF_8)), null);
     }
+
+    /** Sandbox payouts complete at once and move nothing; the reference says so. */
+    @Override
+    public Payout requestPayout(PayoutRequest request) {
+        return new Payout("SANDBOX-PAYOUT-" + UUID.nameUUIDFromBytes(
+            ("payout:" + request.idempotencyKey()).getBytes(StandardCharsets.UTF_8)), "completed", null);
+    }
 }

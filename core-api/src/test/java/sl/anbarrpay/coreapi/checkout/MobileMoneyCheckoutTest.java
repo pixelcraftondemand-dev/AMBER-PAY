@@ -253,7 +253,7 @@ class MobileMoneyCheckoutTest {
     }
 
     @Test
-    void refundOfMobileMoneyPaymentReturnsFundsToRailBridgeAndReportsPayoutPending() throws Exception {
+    void refundOfMobileMoneyPaymentReturnsFundsToRailBridgeAndPaysThePhoneBack() throws Exception {
         String id = createCheckout(6_000);
         String reference = startCollection(id);
         callback("evt-ref-" + System.nanoTime(), "success", reference, 6_000, "SLE").andExpect(status().isOk());
@@ -265,7 +265,9 @@ class MobileMoneyCheckoutTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("partially_refunded"))
             .andExpect(jsonPath("$.refunded_minor").value(2000))
-            .andExpect(jsonPath("$.refund_payout").value("pending_rail_disbursement"));
+            // Sandbox payouts complete at once, to the phone that paid.
+            .andExpect(jsonPath("$.refund_payout.status").value("completed"))
+            .andExpect(jsonPath("$.refund_payout.paid_out_minor").value(2000));
         verify(ledger).postRefund(eq("journal-collection-1"), eq("w-merchant"), eq(SLE_BRIDGE), eq(2000L),
             eq("SLE"), eq("refund-" + id + "-0"));
 

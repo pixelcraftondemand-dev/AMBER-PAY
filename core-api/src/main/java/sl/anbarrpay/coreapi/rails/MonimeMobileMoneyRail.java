@@ -39,6 +39,7 @@ public class MonimeMobileMoneyRail implements MobileMoneyRail {
 
     private static final Logger log = LoggerFactory.getLogger(MonimeMobileMoneyRail.class);
     static final String PAYMENT_CODES_PATH = "/v1/payment-codes";
+    static final String PAYOUTS_PATH = "/v1/payouts";
 
     private final PaymentsProperties.Monime config;
     private final HttpClient http;
@@ -122,6 +123,85 @@ public class MonimeMobileMoneyRail implements MobileMoneyRail {
         } catch (IOException e) {
             throw new RailUnavailableException("Monime returned an unreadable response.");
         }
+    }
+
+    /**
+     * Pays a refund out to the buyer's wallet with Monime's Create Payout
+     * ({@code POST /v1/payouts}, destination {@code momo} on the rail's provider). Monime
+     * replies {@code pending} or {@code processing} for most payouts and settles them with a
+     * {@code payout.completed} or {@code payout.failed} webhook.
+     */
+    @Override
+    public Payout requestPayout(PayoutRequest request) {
+        String providerId = config.getProviderIds().get(request.rail());
+        if (providerId == null) {
+            throw new RailUnavailableException("Rail " + request.rail() + " is not configured for Monime.");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("amount", Map.of("currency", request.currency(), "value", request.amountMinor()));
+        String sourceAccount = config.getPayoutFinancialAccountId();
+        if (sourceAccount != null && !sourceAccount.isBlank()) {
+            body.put("source", Map.of("financialAccountId", sourceAccount));
+        }
+        body.put("destination", Map.of(
+            "type", "momo",
+            "providerId", providerId,
+            "phoneNumber", localNumber(request.phone())));
+        body.put("metadata", Map.of(
+            "payoutId", request.payoutId(),
+            "checkoutId", request.checkoutId(),
+            "rail", request.rail()));
+
+        HttpResponse<String> response;
+        try {
+            HttpRequest httpRequest = HttpRequest.newBuilder(URI.create(config.getBaseUrl() + PAYOUTS_PATH))
+                .timeout(Duration.ofSeconds(config.getTimeoutSeconds()))
+                .header("Authorization", "Bearer " + config.getAccessToken())
+                .header("Monime-Space-Id", config.getSpaceId())
+                .header("Monime-Version", config.getApiVersion())
+                .header("Idempotency-Key", idempotencyKey(request.idempotencyKey()))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body), StandardCharsets.UTF_8))
+                .build();
+            response = http.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            log.error("[rails] Monime payout request failed for {}: {}", request.payoutId(), e.getMessage());
+            throw new RailUnavailableException("Monime could not be reached.");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new RailUnavailableException("Monime request was interrupted.");
+        }
+        if (response.statusCode() / 100 != 2) {
+            log.error("[rails] Monime refused payout {}: HTTP {} {}", request.payoutId(),
+                response.statusCode(), truncate(response.body()));
+            throw new RailUnavailableException("Monime did not accept the payout (HTTP "
+                + response.statusCode() + ").");
+        }
+        try {
+            JsonNode result = json.readTree(response.body()).path("result");
+            String id = result.path("id").asText("");
+            if (id.isBlank()) {
+                throw new RailUnavailableException("Monime returned no payout id.");
+            }
+            String status = switch (result.path("status").asText("")) {
+                case "completed" -> "completed";
+                case "failed" -> "failed";
+                default -> "processing";
+            };
+            String failure = status.equals("failed") ? failureText(result.path("failureDetail")) : null;
+            return new Payout(id, status, failure);
+        } catch (IOException e) {
+            throw new RailUnavailableException("Monime returned an unreadable response.");
+        }
+    }
+
+    /** "fund_insufficient: Not enough balance" from Monime's failureDetail, or a generic note. */
+    public static String failureText(JsonNode detail) {
+        if (detail == null || detail.isMissingNode() || detail.isNull()) return "Monime reported the payout failed.";
+        String code = detail.path("code").asText("");
+        String message = detail.path("message").asText("");
+        String text = (code + (message.isBlank() ? "" : ": " + message)).trim();
+        return text.isBlank() ? "Monime reported the payout failed." : truncate(text);
     }
 
     /**

@@ -59,6 +59,11 @@ public class PaymentsProperties {
         private String codeDuration = "30m";
         private int timeoutSeconds = 20;
         /**
+         * Monime financial account ({@code fac-...}) that refund payouts are paid from. Blank
+         * uses the space's default "main" account, which is where payment codes collect.
+         */
+        private String payoutFinancialAccountId = "";
+        /**
          * Anbarr rail id → Monime provider id. The defaults follow Monime's examples
          * (m17, m18); confirm them against your Monime dashboard before going live.
          */
@@ -104,6 +109,8 @@ public class PaymentsProperties {
         public void setCodeDuration(String v) { this.codeDuration = v; }
         public int getTimeoutSeconds() { return timeoutSeconds; }
         public void setTimeoutSeconds(int v) { this.timeoutSeconds = v; }
+        public String getPayoutFinancialAccountId() { return payoutFinancialAccountId; }
+        public void setPayoutFinancialAccountId(String v) { this.payoutFinancialAccountId = v == null ? "" : v.trim(); }
         public Map<String, String> getProviderIds() { return providerIds; }
         public void setProviderIds(Map<String, String> v) { this.providerIds = v; }
     }

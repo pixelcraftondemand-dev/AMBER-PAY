@@ -52,8 +52,8 @@ import sl.anbarrpay.coreapi.webhook.WebhookOutbox;
  * - CANCEL: owning merchant or the buyer, unpaid checkouts only.
  * - REFUND: OWNING MERCHANT ONLY, posting a REAL reversing journal. A wallet
  *   payment is returned to the buyer's wallet; a mobile-money payment is
- *   returned to the rail bridge, and its payout to the buyer's phone is
- *   reported as pending (no live disbursement adapter exists yet).
+ *   returned to the rail bridge and paid out to the phone that paid
+ *   ({@link RefundPayouts}); a failed payout is retried, never re-refunded.
  *
  * Persistence: app.checkouts via {@link CheckoutStore}. Every change is a
  * conditional update; any webhook it triggers is written to the outbox in the
@@ -68,6 +68,7 @@ public class CheckoutController {
     private static final Pattern PHONE = Pattern.compile("^\\+?[0-9]{8,15}$");
 
     private final CheckoutStore store;
+    private final RefundPayouts refundPayouts;
     private final MerchantApiKeyStore merchantApiKeys;
     private final AuthSessionStore sessionStore;
     private final AuthUserStore authUserStore;
@@ -95,8 +96,10 @@ public class CheckoutController {
             TransactionTemplate tx,
             KycService kyc,
             AuditLog audit,
-            DealGuard dealGuard) {
+            DealGuard dealGuard,
+            RefundPayouts refundPayouts) {
         this.dealGuard = dealGuard;
+        this.refundPayouts = refundPayouts;
         this.kyc = kyc;
         this.audit = audit;
         this.store = store;
@@ -396,7 +399,31 @@ public class CheckoutController {
         }
         audit.record("merchant:" + merchant.keyId(), "checkout.refunded", "checkout", id,
             Map.of("amount_minor", refundAmount, "currency", checkout.currency(), "journal", refundJournalId));
+        // A mobile-money payment goes back to the phone that paid. A failed payout never undoes
+        // the refund; it is reported in refund_payout and retried with /refund-payouts/retry.
+        if (checkout.paidByRail()) {
+            refundPayouts.start(updated, refundAmount, ledgerKey, refundJournalId);
+        }
         return ResponseEntity.ok(body(updated));
+    }
+
+    /** Retries a refund payout the rail refused or could not take. OWNING MERCHANT ONLY. */
+    @PostMapping("/checkouts/{id}/refund-payouts/retry")
+    public ResponseEntity<Map<String, Object>> retryRefundPayouts(
+        @RequestHeader(value = "X-API-Key", required = false) String apiKey,
+        @PathVariable String id
+    ) {
+        MerchantApiKeyStore.MerchantPrincipal merchant = merchantApiKeys.requireMerchant(apiKey);
+        CheckoutRecord checkout = requireCheckout(id);
+        if (!merchant.keyId().equals(checkout.merchantKey())) {
+            // Same answer as an unknown id, so other merchants' checkouts cannot be probed.
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Checkout not found.");
+        }
+        int retried = refundPayouts.retryFailed(id, "merchant:" + merchant.keyId());
+        if (retried == 0) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "No failed refund payout to retry.");
+        }
+        return ResponseEntity.ok(body(store.find(id).orElse(checkout)));
     }
 
     // ---- helpers ---------------------------------------------------------
@@ -492,9 +519,10 @@ public class CheckoutController {
         if (checkout.refundedMinor() > 0) {
             result.put("refunded_minor", checkout.refundedMinor());
             if (checkout.paidByRail()) {
-                // The ledger has taken the money back from the merchant; paying
-                // it out to the buyer's phone needs a rail disbursement adapter.
-                result.put("refund_payout", "pending_rail_disbursement");
+                // The ledger has taken the money back from the merchant; this is the
+                // payout of it to the phone that paid.
+                Map<String, Object> payout = refundPayouts.summary(checkout.id());
+                result.put("refund_payout", payout == null ? Map.of("status", "pending") : payout);
             }
         }
         return result;

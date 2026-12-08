@@ -34,6 +34,22 @@ public interface MobileMoneyRail {
     record CollectionRequest(String rail, String phone, long amountMinor, String currency,
                              String checkoutId, String idempotencyKey) {}
 
+    /**
+     * Sends money from the platform's rail account to a subscriber's wallet (a refund paid
+     * out to the buyer's phone). {@code status} is {@code completed}, {@code failed} or
+     * {@code processing}; a processing payout is settled later by a signed rail webhook.
+     * Throws {@link RailUnavailableException} when the rail could not be reached or refused the
+     * request; the same idempotency key may then be retried safely.
+     */
+    default Payout requestPayout(PayoutRequest request) {
+        throw new RailUnavailableException("Payouts are not available on this rail.");
+    }
+
+    record PayoutRequest(String rail, String phone, long amountMinor, String currency,
+                         String payoutId, String checkoutId, String idempotencyKey) {}
+
+    record Payout(String reference, String status, String failureReason) {}
+
     class RailUnavailableException extends RuntimeException {
         public RailUnavailableException(String message) {
             super(message);

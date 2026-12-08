@@ -75,6 +75,10 @@ class MonimeRailTest {
     private static final AtomicReference<Map<String, String>> LAST_HEADERS = new AtomicReference<>();
     private static final AtomicInteger RESPONSE_STATUS = new AtomicInteger(200);
     private static final AtomicInteger CODE_COUNTER = new AtomicInteger();
+    private static final AtomicReference<String> PAYOUT_BODY = new AtomicReference<>();
+    private static final java.util.List<String> PAYOUT_KEYS = new java.util.concurrent.CopyOnWriteArrayList<>();
+    private static final AtomicInteger PAYOUT_HTTP_STATUS = new AtomicInteger(200);
+    private static final AtomicInteger PAYOUT_COUNTER = new AtomicInteger();
 
     static {
         try {
@@ -93,6 +97,21 @@ class MonimeRailTest {
             String body = status == 200
                 ? "{\"success\":true,\"messages\":[],\"result\":{\"id\":\"pmc-" + CODE_COUNTER.incrementAndGet()
                     + "\",\"status\":\"pending\",\"ussdCode\":\"*715*123456#\"}}"
+                : "{\"success\":false,\"error\":{\"reason\":\"internal\"}}";
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+        MONIME.createContext(MonimeMobileMoneyRail.PAYOUTS_PATH, exchange -> {
+            PAYOUT_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            PAYOUT_KEYS.add(String.valueOf(exchange.getRequestHeaders().getFirst("Idempotency-Key")));
+            int status = PAYOUT_HTTP_STATUS.get();
+            String body = status == 200
+                ? "{\"success\":true,\"messages\":[],\"result\":{\"id\":\"pyt-" + PAYOUT_COUNTER.incrementAndGet()
+                    + "\",\"status\":\"processing\"}}"
                 : "{\"success\":false,\"error\":{\"reason\":\"internal\"}}";
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "application/json");
@@ -126,6 +145,10 @@ class MonimeRailTest {
     @BeforeEach
     void setUp() {
         RESPONSE_STATUS.set(200);
+        PAYOUT_HTTP_STATUS.set(200);
+        PAYOUT_KEYS.clear();
+        when(ledger.postRefund(anyString(), anyString(), anyString(), anyLong(), anyString(), anyString()))
+            .thenAnswer(inv -> "journal-refund-" + inv.getArgument(5));
         authUserStore.findByEmail("mer-mon@merchant.anbarrpay.sl")
             .orElseGet(() -> authUserStore.register(
                 "mer-mon@merchant.anbarrpay.sl", "+23235000088", "Monime Merchant", "merchant-password-123456"));
@@ -173,6 +196,43 @@ class MonimeRailTest {
             .header("monime-signature", "t=" + t + ",v1=" + v1)
             .contentType(MediaType.APPLICATION_JSON)
             .content(body));
+    }
+
+    private ResultActions payoutWebhook(String name, String payoutId, String failureCode) throws Exception {
+        Instant at = Instant.now();
+        String body = "{\"apiVersion\":\"caph.2025-08-23\",\"event\":{\"id\":\"wke-po-" + System.nanoTime()
+            + "\",\"name\":\"" + name + "\",\"timestamp\":\"" + at.getEpochSecond() + "\"},"
+            + "\"object\":{\"id\":\"" + payoutId + "\",\"type\":\"payout\"},\"data\":{\"id\":\"" + payoutId
+            + "\",\"status\":\"" + (failureCode == null ? "completed" : "failed") + "\""
+            + (failureCode == null ? "" : ",\"failureDetail\":{\"code\":\"" + failureCode
+                + "\",\"message\":\"Not enough balance\"}")
+            + "}}";
+        String t = String.valueOf(at.getEpochSecond());
+        String v1 = Base64.getEncoder().encodeToString(signer.sign(t, body));
+        return mockMvc.perform(post("/v1/rails/monime/webhook")
+            .header("monime-signature", "t=" + t + ",v1=" + v1)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body));
+    }
+
+    private String paidCheckout(long amount) throws Exception {
+        String id = createCheckout(amount);
+        String code = pay(id, "orange-money").path("rail_reference").asText();
+        webhook("wke-paid-" + System.nanoTime(), "payment_code.completed", code, "orange-money", amount, Instant.now())
+            .andExpect(jsonPath("$.resolution").value("succeeded"));
+        return id;
+    }
+
+    private ResultActions refund(String id, long amount) throws Exception {
+        return mockMvc.perform(post("/v1/checkouts/" + id + "/refund")
+            .header("X-API-Key", MERCHANT_KEY)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"amount_minor\":" + amount + "}"));
+    }
+
+    private ResultActions read(String id) throws Exception {
+        return mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+            .get("/v1/checkouts/" + id).header("X-API-Key", MERCHANT_KEY));
     }
 
     private String checkoutStatus(String id) {
@@ -293,6 +353,69 @@ class MonimeRailTest {
 
         RESPONSE_STATUS.set(200);
         assertEquals("processing", pay(id, "orange-money").path("status").asText());
+    }
+
+    @Test
+    void aRefundIsPaidOutToThePhoneThatPaidAndSettledByMonimesWebhook() throws Exception {
+        String id = paidCheckout(40_000);
+        refund(id, 15_000)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.refund_payout.status").value("processing"))
+            .andExpect(jsonPath("$.refund_payout.paid_out_minor").value(0));
+
+        JsonNode sent = json.readTree(PAYOUT_BODY.get());
+        assertEquals(15_000, sent.path("amount").path("value").asLong());
+        assertEquals("SLE", sent.path("amount").path("currency").asText());
+        assertEquals("momo", sent.path("destination").path("type").asText());
+        assertEquals("m17", sent.path("destination").path("providerId").asText());
+        assertEquals("076123456", sent.path("destination").path("phoneNumber").asText());
+        assertEquals(id, sent.path("metadata").path("checkoutId").asText());
+
+        String payoutId = jdbc.queryForObject(
+            "SELECT rail_reference FROM app.refund_payouts WHERE checkout_id = ?", String.class, id);
+        payoutWebhook("payout.completed", payoutId, null)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.resolution").value("paid_out"));
+        read(id)
+            .andExpect(jsonPath("$.refund_payout.status").value("completed"))
+            .andExpect(jsonPath("$.refund_payout.paid_out_minor").value(15_000));
+    }
+
+    @Test
+    void aFailedPayoutIsRetriedWithANewKeyButAnUnreachableOneReusesItsKey() throws Exception {
+        // Monime unreachable: the refund stands, the payout is failed but unconfirmed.
+        String id = paidCheckout(20_000);
+        PAYOUT_HTTP_STATUS.set(500);
+        refund(id, 20_000)
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("refunded"))
+            .andExpect(jsonPath("$.refund_payout.status").value("failed"));
+        PAYOUT_HTTP_STATUS.set(200);
+        mockMvc.perform(post("/v1/checkouts/" + id + "/refund-payouts/retry").header("X-API-Key", MERCHANT_KEY))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.refund_payout.status").value("processing"));
+        assertEquals(2, PAYOUT_KEYS.size());
+        assertEquals(PAYOUT_KEYS.get(0), PAYOUT_KEYS.get(1), "an unanswered payout must be retried with its key");
+
+        // Monime says it failed: the retry is a new payout with a new key.
+        String payoutId = jdbc.queryForObject(
+            "SELECT rail_reference FROM app.refund_payouts WHERE checkout_id = ?", String.class, id);
+        payoutWebhook("payout.failed", payoutId, "fund_insufficient")
+            .andExpect(jsonPath("$.resolution").value("payout_failed"));
+        read(id)
+            .andExpect(jsonPath("$.refund_payout.status").value("failed"))
+            .andExpect(jsonPath("$.refund_payout.failure_reason").value("fund_insufficient: Not enough balance"));
+        mockMvc.perform(post("/v1/checkouts/" + id + "/refund-payouts/retry").header("X-API-Key", MERCHANT_KEY))
+            .andExpect(status().isOk());
+        assertEquals(3, PAYOUT_KEYS.size());
+        assertFalse(PAYOUT_KEYS.get(2).equals(PAYOUT_KEYS.get(1)));
+
+        // Nothing left to retry; still one payout row for the one refund.
+        mockMvc.perform(post("/v1/checkouts/" + id + "/refund-payouts/retry").header("X-API-Key", MERCHANT_KEY))
+            .andExpect(status().isConflict());
+        Integer rows = jdbc.queryForObject(
+            "SELECT count(*) FROM app.refund_payouts WHERE checkout_id = ?", Integer.class, id);
+        assertEquals(1, rows);
     }
 
     @Test

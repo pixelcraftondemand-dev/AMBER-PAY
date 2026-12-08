@@ -11,13 +11,14 @@ How a marketplace (ABU Marketplace is the first) takes payments through Anbarr P
 | Mobile-money payment (`/pay-mobile-money`) | Done against the **sandbox** rail, and a **live adapter through Monime** (Orange Money + Afrimoney) is built and tested against a stand-in server. It has not run against Monime itself: that needs your Monime credentials (see *Going live with Monime*). |
 | Rail callback → checkout resolution | Done. HMAC-signed callbacks only. Amount and currency are checked before crediting. Monime webhooks are verified with Monime's own signature scheme and de-duplicated in Postgres. |
 | KYC limits | Done. Wallet checkouts and transfers are held to the payer's KYC tier limits (placeholder values until Bank of Sierra Leone sets them; `docs/kyc-aml.md`). |
-| Refunds | Done in the ledger. A wallet payment goes back to the buyer's wallet. A mobile-money payment goes back to the rail bridge and is reported `refund_payout: pending_rail_disbursement`, because no disbursement adapter exists yet. |
+| Refunds | Done in the ledger. A wallet payment goes back to the buyer's wallet. A mobile-money payment goes back to the rail bridge and is then **paid out to the phone that paid** through Monime payouts (`refund_payout` on the checkout reports `processing`, `completed` or `failed`). A failed payout never undoes the refund; retry it with `POST /v1/checkouts/{id}/refund-payouts/retry`. |
 | Outbound webhooks | Done. Transactional outbox, HMAC-signed, exponential backoff, dead-letter. |
 | Checkout expiry | Done. Unpaid checkouts expire after `checkout-ttl-minutes` and emit `checkout.expired`. |
 
 ### Not done, and outside this change
 
-- **Live payouts and refunds to a phone.** Collections go live through Monime. Sending money out (payouts, refunds back to a buyer's phone) uses Monime's payouts API and is not built yet.
+- **Merchant withdrawals to a phone or bank.** Refunds are paid out to the buyer's phone through Monime payouts, but merchants cannot yet withdraw their wallet balance to mobile money or a bank.
+- **Payout reconciliation.** Monime payouts (`pyt-…`) are not yet matched by the ledger's statement reconciliation, which knows payment codes only; check refund payouts against the Monime dashboard until it does.
 - **Licensing.** Holding customer money in Sierra Leone requires Bank of Sierra Leone authorisation and a partner-bank escrow arrangement (production-readiness audit §K). Code cannot replace this.
 - **Wallet records are still in memory.** `LedgerWalletService` keeps its user → ledger-account map in memory. The ledger keeps the balances safe, but a restart loses the mapping until it is persisted (audit C-1).
 - **Stuck collections.** A checkout stays `processing` until its rail callback arrives. A reaper that asks the rail for the status of old processing checkouts needs a live rail's status API.
@@ -47,7 +48,8 @@ All of these are server to server, with `X-API-Key: <merchant key>`.
 | POST | `/v1/checkouts/{id}/pay-mobile-money` | `{rail: "orange-money"\|"afrimoney", phone?}` | Returns `202` with `status: processing` and a `rail_reference`. `phone` defaults to `buyer.phone`. |
 | GET | `/v1/checkouts/{id}` | — | Polling fallback. Only the owning merchant or the buyer can read a checkout. |
 | POST | `/v1/checkouts/{id}/cancel` | — | Unpaid checkouts only. |
-| POST | `/v1/checkouts/{id}/refund` | `{amount_minor?}` | Omit `amount_minor` to refund the remainder. Partial refunds accumulate. |
+| POST | `/v1/checkouts/{id}/refund` | `{amount_minor?}` | Omit `amount_minor` to refund the remainder. Partial refunds accumulate. A mobile-money refund is paid out to the payer's phone. |
+| POST | `/v1/checkouts/{id}/refund-payouts/retry` | — | Owning merchant. Retries refund payouts that failed. One the rail never answered is resent with the same idempotency key, so it cannot be paid twice; one the rail said failed gets a new key. 409 when nothing failed. |
 
 Statuses: `created → processing → succeeded | failed`, `created → cancelled | expired`, `succeeded → partially_refunded → refunded`.
 
@@ -107,7 +109,7 @@ What you need to do (only you can, because it needs your identity and business d
 1. Create a Monime account at monime.io and finish their business verification.
 2. Create a **space**. Copy its space id (`spc-…`).
 3. Create a **test** access token (`mon_test_…`) first. Switch to a live token only after the test run below works.
-4. Add a webhook pointing at `https://<core-api host>/v1/rails/monime/webhook`, subscribed to `payment_code.completed`, `payment_code.expired` and `payment_code.cancelled`. Copy its signing secret.
+4. Add a webhook pointing at `https://<core-api host>/v1/rails/monime/webhook`, subscribed to `payment_code.completed`, `payment_code.expired`, `payment_code.cancelled`, `payout.completed` and `payout.failed` (the last two settle refunds paid out to buyers' phones). Keep enough balance in the Monime account for refunds: a payout from an empty account fails with `fund_insufficient` and waits for a retry. Copy its signing secret.
 5. Check the provider ids for Orange Money and Afrimoney in the Monime dashboard. The defaults here are `m17` (Orange Money) and `m18` (Afrimoney); change them if your dashboard shows different ones.
 
 Configuration (environment variables, from the secrets manager in production, never committed):
@@ -121,6 +123,7 @@ MONIME_WEBHOOK_SECRET=<signing secret, ≥32 chars>
 anbarr.payments.monime.provider-ids.orange-money=m17
 anbarr.payments.monime.provider-ids.afrimoney=m18
 anbarr.payments.monime.code-duration=30m
+anbarr.payments.monime.payout-financial-account-id=fac-…   # account refunds are paid from; blank = the space's main account
 ```
 
 The service refuses to start in `monime` mode if any of these is missing or the base URL is not https. Webhooks older than 5 minutes, unsigned, or signed with the wrong secret get 401 and credit nothing. A redelivered webhook is answered `duplicate`. If the ledger is down, the webhook gets 503 so Monime retries.

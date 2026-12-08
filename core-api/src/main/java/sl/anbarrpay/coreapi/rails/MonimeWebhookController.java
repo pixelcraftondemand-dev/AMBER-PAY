@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import sl.anbarrpay.coreapi.api.PaymentsProperties;
 import sl.anbarrpay.coreapi.checkout.MobileMoneyCollections;
+import sl.anbarrpay.coreapi.checkout.RefundPayouts;
 import sl.anbarrpay.coreapi.ledger.LedgerUnavailableException;
 
 /**
@@ -33,7 +34,8 @@ import sl.anbarrpay.coreapi.ledger.LedgerUnavailableException;
  *   {@code MobileMoneyCollections.resolve}, which credits the merchant only when the amount
  *   and currency match the checkout exactly;
  * - {@code payment_code.expired} / {@code payment_code.cancelled}: the checkout fails;
- * - anything else (processed, created, payout events): acknowledged, no change.
+ * - {@code payout.completed} / {@code payout.failed}: settles a refund payout to a buyer's phone;
+ * - anything else (processed, created): acknowledged, no change.
  *
  * If applying the event fails (ledger down), the event id is released and a 503 asks Monime
  * to redeliver.
@@ -46,6 +48,7 @@ public class MonimeWebhookController {
 
     private final PaymentsProperties payments;
     private final MobileMoneyCollections collections;
+    private final RefundPayouts refundPayouts;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final Clock clock;
@@ -53,14 +56,15 @@ public class MonimeWebhookController {
 
     @Autowired
     public MonimeWebhookController(PaymentsProperties payments, MobileMoneyCollections collections,
-            JdbcTemplate jdbc, ObjectMapper json) {
-        this(payments, collections, jdbc, json, Clock.systemUTC());
+            RefundPayouts refundPayouts, JdbcTemplate jdbc, ObjectMapper json) {
+        this(payments, collections, refundPayouts, jdbc, json, Clock.systemUTC());
     }
 
     MonimeWebhookController(PaymentsProperties payments, MobileMoneyCollections collections,
-            JdbcTemplate jdbc, ObjectMapper json, Clock clock) {
+            RefundPayouts refundPayouts, JdbcTemplate jdbc, ObjectMapper json, Clock clock) {
         this.payments = payments;
         this.collections = collections;
+        this.refundPayouts = refundPayouts;
         this.jdbc = jdbc;
         this.json = json;
         this.clock = clock;
@@ -94,6 +98,21 @@ public class MonimeWebhookController {
 
         if (!claim(eventId)) {
             return ResponseEntity.ok(result(eventId, eventName, "duplicate"));
+        }
+
+        // Refund payouts to a buyer's phone (see RefundPayouts).
+        if ("payout.completed".equals(eventName) || "payout.failed".equals(eventName)) {
+            String payoutId = root.path("object").path("id").asText(data.path("id").asText(""));
+            boolean completed = "payout.completed".equals(eventName);
+            try {
+                boolean ours = refundPayouts.resolve(payoutId, completed ? "completed" : "failed",
+                    completed ? null : MonimeMobileMoneyRail.failureText(data.path("failureDetail")));
+                return ResponseEntity.ok(result(eventId, eventName, ours ? (completed ? "paid_out" : "payout_failed")
+                    : "unknown_payout"));
+            } catch (RuntimeException e) {
+                release(eventId);
+                throw e;
+            }
         }
 
         String status = switch (eventName) {
