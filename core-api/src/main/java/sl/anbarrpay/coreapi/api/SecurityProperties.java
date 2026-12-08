@@ -33,6 +33,31 @@ public class SecurityProperties {
     /** rail-id → webhook secret. Empty = all rail callbacks 401. */
     private Map<String, String> railWebhookSecrets = new LinkedHashMap<>();
 
+    /**
+     * merchant key-id → outbound webhook endpoint and signing secret
+     * (docs/api.md §11). A merchant without an entry receives no webhooks;
+     * the checkout itself is unaffected.
+     */
+    private Map<String, MerchantWebhook> merchantWebhooks = new LinkedHashMap<>();
+
+    public static class MerchantWebhook {
+        private String url;
+        private String secret;
+
+        public String getUrl() { return url; }
+        public void setUrl(String url) { this.url = url; }
+        public String getSecret() { return secret; }
+        public void setSecret(String secret) { this.secret = secret; }
+    }
+
+    public Map<String, MerchantWebhook> getMerchantWebhooks() {
+        return merchantWebhooks;
+    }
+
+    public void setMerchantWebhooks(Map<String, MerchantWebhook> merchantWebhooks) {
+        this.merchantWebhooks = merchantWebhooks;
+    }
+
     public Map<String, String> getAgents() {
         return agents;
     }

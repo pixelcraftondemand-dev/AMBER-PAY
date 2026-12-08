@@ -281,6 +281,43 @@ public class LedgerWalletService {
     }
 
     /**
+     * Posts a mobile-money collection the rail has CONFIRMED: the ledger's
+     * rail_bridge account (the platform's position at the rail, exempt from
+     * the funds rule) pays the merchant's wallet. Call only after a verified
+     * rail callback reports success. The idempotency key is derived from the
+     * checkout, so a redelivered callback replays instead of crediting twice.
+     */
+    public String postRailCollection(String railBridgeAccountId, String merchantWalletId,
+            long amountMinor, String currency, String idempotencyKey, String paymentCode) {
+        LedgerOuterClass.TransferRequest request = LedgerOuterClass.TransferRequest.newBuilder()
+            .setIdempotencyScope("core-api")
+            .setIdempotencyKey(idempotencyKey)
+            .setJournalType("checkout")
+            .setCurrency(currency)
+            .setPayerAccountId(railBridgeAccountId)
+            .setPayeeAccountId(merchantWalletId)
+            .setAmountMinor(amountMinor)
+            .setFeeBps(0)
+            .setTaxBps(0)
+            .setOrigin(LedgerOuterClass.Origin.newBuilder()
+                .setChannel("rail")
+                .setSessionId("collection-" + idempotencyKey)
+                .setPaymentCode(paymentCode)
+                .build())
+            .build();
+        try {
+            return ledger.postTransfer(request).getJournalId();
+        } catch (io.grpc.StatusRuntimeException ex) {
+            if (ex.getStatus().getCode() == io.grpc.Status.Code.UNAVAILABLE
+                || ex.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
+                throw new LedgerUnavailableException(
+                    "Ledger is unavailable; the collection was not posted and must be retried.");
+            }
+            throw ex;
+        }
+    }
+
+    /**
      * Posts a real reversing/refund journal through the ledger's
      * RefundPayment RPC. A refund either posts a real journal or throws —
      * "refunded" is never a status invented in app memory.

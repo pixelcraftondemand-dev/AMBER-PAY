@@ -105,6 +105,17 @@ public class RailCallbackVerifier {
         return new VerifiedCallback(normalizedRail, eventId.trim());
     }
 
+    /**
+     * Releases an event id whose processing failed with a retryable error
+     * (ledger down, wallet not provisioned), so the rail's redelivery of the
+     * SAME signed event is processed instead of being refused as a replay.
+     */
+    public void forget(String eventId) {
+        if (eventId != null) {
+            seenEventIds.remove(eventId.trim());
+        }
+    }
+
     private static ResponseStatusException reject() {
         return new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Callback verification failed.");
     }

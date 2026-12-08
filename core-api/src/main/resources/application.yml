@@ -34,7 +34,16 @@ ledger:
 # deliberately ABSENT here: empty maps = fail closed. Deployments inject
 # credentials via environment properties (relaxed binding, e.g.
 # ANBARR_SECURITY_AGENTS_AGENT01=...) or the secrets manager; tests set them
-# via @TestPropertySource.
+# via @TestPropertySource. The same applies to
+# anbarr.security.merchant-webhooks.<merchant>.{url,secret}.
+#
+# Payments (docs/merchant-checkout.md). mobile-money-mode defaults to
+# 'disabled' (every mobile-money payment refused); 'sandbox' moves no real
+# money. Override with ANBARR_PAYMENTS_MOBILEMONEYMODE etc.
+anbarr:
+  payments:
+    mobile-money-mode: disabled
+    checkout-ttl-minutes: 30
 
 management:
   endpoints:
