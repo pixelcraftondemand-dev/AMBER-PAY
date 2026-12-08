@@ -52,12 +52,12 @@ public class CheckoutStore {
             jdbc.update("""
                 INSERT INTO app.checkouts (id, merchant_key, idempotency_key, amount_minor, currency,
                   payment_method, status, buyer_email, buyer_phone, payment_code, return_url,
-                  checkout_url, metadata, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?, ?, ?::jsonb, ?)
+                  checkout_url, metadata, expires_at, escrow)
+                VALUES (?, ?, ?, ?, ?, ?, 'created', ?, ?, ?, ?, ?, ?::jsonb, ?, ?)
                 """,
                 c.id(), c.merchantKey(), c.idempotencyKey(), c.amountMinor(), c.currency(),
                 c.paymentMethod(), c.buyerEmail(), c.buyerPhone(), c.paymentCode(), c.returnUrl(),
-                c.checkoutUrl(), toJson(c.metadata()), Timestamp.from(c.expiresAt()));
+                c.checkoutUrl(), toJson(c.metadata()), Timestamp.from(c.expiresAt()), c.escrow());
         } catch (DuplicateKeyException e) {
             if (c.idempotencyKey() != null) {
                 Optional<CheckoutRecord> existing = findByIdempotencyKey(c.merchantKey(), c.idempotencyKey());
@@ -101,6 +101,31 @@ public class CheckoutStore {
             UPDATE app.checkouts SET status = 'succeeded', journal_id = ?, paid_at = now(), failure_reason = NULL
             WHERE id = ? AND status = 'processing' RETURNING *
             """, journalId, id);
+    }
+
+    /** DealGuard: the paid amount is now on a ledger hold. */
+    public Optional<CheckoutRecord> markEscrowHeld(String id, String holdId) {
+        return update("""
+            UPDATE app.checkouts SET escrow_status = 'held', escrow_hold_id = ?
+            WHERE id = ? AND escrow AND escrow_status IS NULL RETURNING *
+            """, holdId, id);
+    }
+
+    /** DealGuard: the hold was released to the merchant (or ahead of a refund). */
+    public Optional<CheckoutRecord> markEscrowReleased(String id, String outcome) {
+        return update("""
+            UPDATE app.checkouts SET escrow_status = ?, escrow_released_at = now()
+            WHERE id = ? AND escrow_status = 'held' RETURNING *
+            """, outcome, id);
+    }
+
+    /** After a refund of an escrowed checkout: a full refund ends 'refunded'. */
+    public void settleEscrowAfterRefund(String id) {
+        jdbc.update("""
+            UPDATE app.checkouts SET escrow_status = CASE WHEN refunded_minor >= amount_minor
+              THEN 'refunded' ELSE 'released' END
+            WHERE id = ? AND escrow AND escrow_status IN ('held', 'released')
+            """, id);
     }
 
     public Optional<CheckoutRecord> markCancelled(String id) {
@@ -215,7 +240,10 @@ public class CheckoutStore {
             rs.getString("failure_reason"),
             instant(rs, "expires_at"),
             instant(rs, "paid_at"),
-            instant(rs, "created_at"));
+            instant(rs, "created_at"),
+            rs.getBoolean("escrow"),
+            rs.getString("escrow_status"),
+            rs.getString("escrow_hold_id"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

@@ -318,6 +318,61 @@ public class LedgerWalletService {
     }
 
     /**
+     * DealGuard: puts {@code amountMinor} of the merchant's wallet on a ledger hold (moved to
+     * the platform hold_escrow account) until it is released. Idempotent per key: a retried
+     * hold returns the same hold id. Returns the hold id.
+     */
+    public String holdFunds(String accountId, long amountMinor, String currency, String idempotencyKey,
+            Instant expiresAt, String paymentCode) {
+        LedgerOuterClass.HoldRequest request = LedgerOuterClass.HoldRequest.newBuilder()
+            .setIdempotencyScope("core-api")
+            .setIdempotencyKey(idempotencyKey)
+            .setAccountId(accountId)
+            .setAmountMinor(amountMinor)
+            .setCurrency(currency)
+            .setExpiresAt(com.google.protobuf.Timestamp.newBuilder()
+                .setSeconds(expiresAt.getEpochSecond()).setNanos(expiresAt.getNano()).build())
+            .setOrigin(LedgerOuterClass.Origin.newBuilder()
+                .setChannel("dealguard")
+                .setSessionId("escrow-" + idempotencyKey)
+                .setPaymentCode(paymentCode)
+                .build())
+            .build();
+        try {
+            return ledger.holdFunds(request).getHoldId();
+        } catch (io.grpc.StatusRuntimeException ex) {
+            if (ex.getStatus().getCode() == io.grpc.Status.Code.UNAVAILABLE
+                || ex.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
+                throw new LedgerUnavailableException("Ledger is unavailable; the escrow hold was not placed.");
+            }
+            throw ex;
+        }
+    }
+
+    /** DealGuard: returns held funds to the account they were held from. Idempotent per key. */
+    public String releaseHold(String holdId, String idempotencyKey) {
+        LedgerOuterClass.ReleaseRequest request = LedgerOuterClass.ReleaseRequest.newBuilder()
+            .setIdempotencyScope("core-api")
+            .setIdempotencyKey(idempotencyKey)
+            .setHoldId(holdId)
+            .setOrigin(LedgerOuterClass.Origin.newBuilder()
+                .setChannel("dealguard")
+                .setSessionId("release-" + idempotencyKey)
+                .setPaymentCode("escrow-release")
+                .build())
+            .build();
+        try {
+            return ledger.releaseHold(request).getJournalId();
+        } catch (io.grpc.StatusRuntimeException ex) {
+            if (ex.getStatus().getCode() == io.grpc.Status.Code.UNAVAILABLE
+                || ex.getStatus().getCode() == io.grpc.Status.Code.DEADLINE_EXCEEDED) {
+                throw new LedgerUnavailableException("Ledger is unavailable; the escrow was not released.");
+            }
+            throw ex;
+        }
+    }
+
+    /**
      * Posts a real reversing/refund journal through the ledger's
      * RefundPayment RPC. A refund either posts a real journal or throws —
      * "refunded" is never a status invented in app memory.

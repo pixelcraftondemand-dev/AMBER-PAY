@@ -48,11 +48,13 @@ public class MobileMoneyCollections {
     private final PaymentsProperties payments;
     private final TransactionTemplate tx;
     private final AuditLog audit;
+    private final DealGuard dealGuard;
 
     public MobileMoneyCollections(CheckoutStore store, MobileMoneyRail rail, LedgerWalletService ledger,
             MerchantWallets merchantWallets, WebhookOutbox outbox, PaymentsProperties payments,
-            TransactionTemplate tx, AuditLog audit) {
+            TransactionTemplate tx, AuditLog audit, DealGuard dealGuard) {
         this.audit = audit;
+        this.dealGuard = dealGuard;
         this.store = store;
         this.rail = rail;
         this.ledger = ledger;
@@ -146,7 +148,11 @@ public class MobileMoneyCollections {
         String journalId = ledger.postRailCollection(bridgeAccount(checkout.currency()), merchantWallet,
             checkout.amountMinor(), checkout.currency(), "collect-" + checkout.id(), checkout.paymentCode());
 
+        // DealGuard: hold before marking paid, so a paid escrow checkout always has its hold.
+        String holdId = dealGuard.holdFor(checkout, merchantWallet);
+
         return tx.execute(s -> store.markPaidByRail(checkout.id(), journalId)
+            .map(paidNow -> dealGuard.recordHold(paidNow, holdId))
             .map(paid -> {
                 outbox.enqueue("checkout.succeeded", paid);
                 audit.record("rail:" + railId, "checkout.paid", "checkout", checkout.id(), Map.of(

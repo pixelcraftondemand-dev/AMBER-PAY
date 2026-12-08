@@ -80,6 +80,7 @@ public class CheckoutController {
     private final TransactionTemplate tx;
     private final KycService kyc;
     private final AuditLog audit;
+    private final DealGuard dealGuard;
 
     public CheckoutController(CheckoutStore store,
             MerchantApiKeyStore merchantApiKeys,
@@ -93,7 +94,9 @@ public class CheckoutController {
             PaymentsProperties payments,
             TransactionTemplate tx,
             KycService kyc,
-            AuditLog audit) {
+            AuditLog audit,
+            DealGuard dealGuard) {
+        this.dealGuard = dealGuard;
         this.kyc = kyc;
         this.audit = audit;
         this.store = store;
@@ -143,7 +146,8 @@ public class CheckoutController {
             request.payment_code(), request.return_url(), "https://checkout.anbarrpay.sl/" + id,
             request.metadata() == null ? Map.of() : request.metadata(),
             null, 0L, List.of(), null, null, null, null, null,
-            now.plus(payments.getCheckoutTtlMinutes(), ChronoUnit.MINUTES), null, now));
+            now.plus(payments.getCheckoutTtlMinutes(), ChronoUnit.MINUTES), null, now,
+            Boolean.TRUE.equals(request.escrow()), null, null));
         audit.record("merchant:" + merchant.keyId(), "checkout.created", "checkout", id,
             Map.of("amount_minor", request.amount_minor(), "currency", currency));
         return ResponseEntity.ok(replayBody(checkout));
@@ -217,8 +221,16 @@ public class CheckoutController {
             kyc.release(buyerId, checkout.amountMinor(), checkout.currency());
             throw ex;
         }
+        // DealGuard: hold before marking paid; a retry replays both ledger keys.
+        String holdId;
+        try {
+            holdId = dealGuard.holdFor(checkout, merchantWalletId);
+        } catch (LedgerUnavailableException ex) {
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+        }
 
         CheckoutRecord updated = tx.execute(s -> store.markPaidFromWallet(id, boundBuyerId, journalId)
+            .map(paidNow -> dealGuard.recordHold(paidNow, holdId))
             .map(paid -> {
                 outbox.enqueue("checkout.succeeded", paid);
                 return paid;
@@ -268,6 +280,23 @@ public class CheckoutController {
 
         CheckoutRecord started = collections.initiate(checkout, request.rail(), phone);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(body(started));
+    }
+
+    /**
+     * DealGuard release — OWNING MERCHANT ONLY. The buyer has the goods (or the marketplace's
+     * protection window has passed), so the held payment becomes spendable for the merchant.
+     */
+    @PostMapping("/checkouts/{id}/release")
+    public ResponseEntity<Map<String, Object>> releaseCheckout(
+        @RequestHeader(value = "X-API-Key", required = false) String apiKey,
+        @PathVariable String id
+    ) {
+        MerchantApiKeyStore.MerchantPrincipal merchant = merchantApiKeys.requireMerchant(apiKey);
+        CheckoutRecord checkout = requireCheckout(id);
+        if (!merchant.keyId().equals(checkout.merchantKey())) {
+            throw notFound();
+        }
+        return ResponseEntity.ok(body(dealGuard.release(checkout, "merchant:" + merchant.keyId())));
     }
 
     /** Cancel: owning merchant or buyer; unpaid checkouts only. */
@@ -337,6 +366,9 @@ public class CheckoutController {
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
                 "Merchant wallet reference is missing; refund requires operator review."));
 
+        // DealGuard: the reversal comes out of the merchant wallet, so lift the hold first.
+        dealGuard.releaseForRefund(checkout, "merchant:" + merchant.keyId());
+
         String ledgerKey = "refund-" + checkout.id() + "-" + checkout.refundedMinor();
         String refundJournalId;
         try {
@@ -357,6 +389,10 @@ public class CheckoutController {
         if (updated == null) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "The checkout changed while refunding; read it again before retrying.");
+        }
+        if (checkout.escrow()) {
+            store.settleEscrowAfterRefund(id);
+            updated = store.find(id).orElse(updated);
         }
         audit.record("merchant:" + merchant.keyId(), "checkout.refunded", "checkout", id,
             Map.of("amount_minor", refundAmount, "currency", checkout.currency(), "journal", refundJournalId));
@@ -436,6 +472,10 @@ public class CheckoutController {
         result.put("metadata", checkout.metadata());
         result.put("checkout_url", checkout.checkoutUrl());
         result.put("expires_at", checkout.expiresAt().toString());
+        if (checkout.escrow()) {
+            result.put("escrow", true);
+            result.put("escrow_status", checkout.escrowStatus() == null ? "pending_payment" : checkout.escrowStatus());
+        }
         if (checkout.journalId() != null) {
             result.put("journal_id", checkout.journalId());
         }
@@ -467,7 +507,9 @@ public class CheckoutController {
         @NotNull(message = "buyer is required") @Valid Buyer buyer,
         @NotBlank(message = "payment_code is required") String payment_code,
         @NotBlank(message = "return_url is required") String return_url,
-        Map<String, Object> metadata
+        Map<String, Object> metadata,
+        /** DealGuard: hold the money until the merchant releases it. */
+        Boolean escrow
     ) {}
 
     public record Buyer(

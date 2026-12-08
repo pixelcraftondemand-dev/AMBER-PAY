@@ -106,6 +106,10 @@ public class WebhookOutbox {
         data.put("rail_reference", c.railReference());
         data.put("failure_reason", c.failureReason());
         data.put("metadata", c.metadata());
+        if (c.escrow()) {
+            data.put("escrow", true);
+            data.put("escrow_status", c.escrowStatus());
+        }
 
         Map<String, Object> event = new LinkedHashMap<>();
         event.put("id", eventId);
