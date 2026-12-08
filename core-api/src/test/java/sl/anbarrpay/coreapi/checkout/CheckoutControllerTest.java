@@ -72,7 +72,7 @@ class CheckoutControllerTest {
                 "mer-001@merchant.anbarrpay.sl", "+23235000001", "Merchant One", "merchant-password-123456"));
 
         buyerEmail = "buyer" + System.nanoTime() + "@example.com";
-        String buyerPhone = "+2327601" + String.format("%04d", 1000 + (System.nanoTime() % 9000));
+        String buyerPhone = "+23276" + String.format("%06d", Math.floorMod(System.nanoTime(), 1_000_000));
         AuthUserStore.UserRecord buyer = authUserStore.register(
             buyerEmail, buyerPhone, "Buyer One", "buyer-password-123456");
         transactionPinStore.setPin(buyer.id(), BUYER_PIN);

@@ -1,8 +1,8 @@
 package sl.anbarrpay.coreapi.auth;
 
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -12,63 +12,78 @@ import org.springframework.web.server.ResponseStatusException;
  * fallback. Enrollment is two-phase — generate (pending) then activate with
  * a verified code — so a half-enrolled account never locks itself out.
  * Disabling requires a fresh OTP (re-auth gate enforced by the controller).
+ *
+ * Durable ({@link AuthState}): a restart no longer silently switches MFA off for every
+ * account. The TOTP replay check runs under the record's row lock.
  */
 @Service
 public class MfaStore {
 
     public record MfaEnrollment(String secretBase32, String provisioningUri, boolean activated) {}
 
-    private record MfaRecord(String secretBase32, boolean enabled, String lastUsedCode) {}
+    record MfaRecord(String secretBase32, boolean enabled, String lastUsedCode) {}
 
-    private final Map<String, MfaRecord> byUserId = new ConcurrentHashMap<>();
-    private final Map<String, String> pendingByUserId = new ConcurrentHashMap<>();
+    record PendingSecret(String secretBase32) {}
+
+    private final AuthState.Entries<MfaRecord> active;
+    private final AuthState.Entries<PendingSecret> pending;
+
+    public MfaStore() {
+        this(new InMemoryAuthState());
+    }
+
+    @Autowired
+    public MfaStore(AuthState state) {
+        this.active = state.entries("mfa.active", MfaRecord.class);
+        this.pending = state.entries("mfa.pending", PendingSecret.class);
+    }
 
     public boolean isEnabled(String userId) {
-        MfaRecord record = byUserId.get(userId);
-        return record != null && record.enabled();
+        return active.get(userId).map(MfaRecord::enabled).orElse(false);
     }
 
     /** Phase 1: generate a pending secret (not yet trusted). */
     public MfaEnrollment beginEnrollment(String userId, String accountName) {
         String secret = Totp.generateSecret();
-        pendingByUserId.put(userId, secret);
+        pending.put(userId, userId, new PendingSecret(secret), java.time.Instant.now().plus(java.time.Duration.ofHours(1)));
         return new MfaEnrollment(secret, Totp.provisioningUri(secret, accountName, "AnbarrPay"), false);
     }
 
     /** Phase 2: activate with a verified code; enables MFA for the account. */
     public void activate(String userId, String code) {
-        String secret = pendingByUserId.get(userId);
-        if (secret == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start MFA enrollment first.");
-        }
-        if (!Totp.verify(secret, code)) {
+        PendingSecret secret = pending.get(userId)
+            .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Start MFA enrollment first."));
+        if (!Totp.verify(secret.secretBase32(), code)) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "That code didn't work. Check your authenticator.");
         }
-        byUserId.put(userId, new MfaRecord(secret, true, null));
-        pendingByUserId.remove(userId);
+        active.put(userId, userId, new MfaRecord(secret.secretBase32(), true, null), null);
+        pending.take(userId);
     }
 
     /** TOTP verification used by the login MFA step. Accepts the fallback OTP purpose too. */
     public boolean verifyTotp(String userId, String code) {
-        MfaRecord record = byUserId.get(userId);
-        if (record == null || !record.enabled()) {
-            return false;
-        }
-        // Single-use per window: reject an immediately repeated code (replay).
-        if (code != null && code.equals(record.lastUsedCode())) {
-            return false;
-        }
-        if (Totp.verify(record.secretBase32(), code)) {
-            byUserId.put(userId, new MfaRecord(record.secretBase32(), true, code));
-            return true;
-        }
-        return false;
+        AtomicBoolean ok = new AtomicBoolean(false);
+        active.update(userId, userId, null, record -> {
+            if (record == null || !record.enabled()) {
+                return record;
+            }
+            // Single-use per window: reject an immediately repeated code (replay).
+            if (code != null && code.equals(record.lastUsedCode())) {
+                return record;
+            }
+            if (Totp.verify(record.secretBase32(), code)) {
+                ok.set(true);
+                return new MfaRecord(record.secretBase32(), true, code);
+            }
+            return record;
+        });
+        return ok.get();
     }
 
     /** Disables MFA — the controller verifies OTP before calling this. */
     public void disable(String userId) {
-        byUserId.remove(userId);
-        pendingByUserId.remove(userId);
+        active.take(userId);
+        pending.take(userId);
     }
 
     public List<String> purposes() {

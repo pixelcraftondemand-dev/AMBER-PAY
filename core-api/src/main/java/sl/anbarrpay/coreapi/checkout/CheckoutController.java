@@ -1,5 +1,7 @@
 package sl.anbarrpay.coreapi.checkout;
 
+import sl.anbarrpay.coreapi.compliance.AuditLog;
+import sl.anbarrpay.coreapi.compliance.KycService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -76,6 +78,8 @@ public class CheckoutController {
     private final WebhookOutbox outbox;
     private final PaymentsProperties payments;
     private final TransactionTemplate tx;
+    private final KycService kyc;
+    private final AuditLog audit;
 
     public CheckoutController(CheckoutStore store,
             MerchantApiKeyStore merchantApiKeys,
@@ -87,7 +91,11 @@ public class CheckoutController {
             MobileMoneyCollections collections,
             WebhookOutbox outbox,
             PaymentsProperties payments,
-            TransactionTemplate tx) {
+            TransactionTemplate tx,
+            KycService kyc,
+            AuditLog audit) {
+        this.kyc = kyc;
+        this.audit = audit;
         this.store = store;
         this.merchantApiKeys = merchantApiKeys;
         this.sessionStore = sessionStore;
@@ -134,8 +142,10 @@ public class CheckoutController {
             request.buyer().email().trim(), request.buyer().phone().trim(), null,
             request.payment_code(), request.return_url(), "https://checkout.anbarrpay.sl/" + id,
             request.metadata() == null ? Map.of() : request.metadata(),
-            null, 0L, List.of(), null, null, null, null,
+            null, 0L, List.of(), null, null, null, null, null,
             now.plus(payments.getCheckoutTtlMinutes(), ChronoUnit.MINUTES), null, now));
+        audit.record("merchant:" + merchant.keyId(), "checkout.created", "checkout", id,
+            Map.of("amount_minor", request.amount_minor(), "currency", currency));
         return ResponseEntity.ok(replayBody(checkout));
     }
 
@@ -193,13 +203,19 @@ public class CheckoutController {
 
         // Deterministic per checkout: the ledger replays this key on retry,
         // so a retried confirm can never double-charge the buyer.
+        // Wallet payments count against the buyer's KYC tier limits, like transfers.
+        kyc.reserve(buyerId, checkout.amountMinor(), checkout.currency());
         String journalId;
         try {
             journalId = ledgerWalletService.postCheckoutPayment(
                 buyerWalletId, merchantWalletId, checkout.amountMinor(), checkout.currency(),
                 "checkout-" + checkout.id(), checkout.paymentCode());
         } catch (LedgerUnavailableException ex) {
+            kyc.release(buyerId, checkout.amountMinor(), checkout.currency());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+        } catch (RuntimeException ex) {
+            kyc.release(buyerId, checkout.amountMinor(), checkout.currency());
+            throw ex;
         }
 
         CheckoutRecord updated = tx.execute(s -> store.markPaidFromWallet(id, boundBuyerId, journalId)
@@ -210,8 +226,11 @@ public class CheckoutController {
             .orElse(null));
         if (updated == null) {
             // Another request settled it first; the ledger key made this post a replay.
+            kyc.release(buyerId, checkout.amountMinor(), checkout.currency());
             return ResponseEntity.ok(body(requireCheckout(id)));
         }
+        audit.record(buyerId, "checkout.paid", "checkout", id, Map.of("method", "wallet",
+            "amount_minor", checkout.amountMinor(), "currency", checkout.currency(), "journal", journalId));
         return ResponseEntity.ok(body(updated));
     }
 
@@ -274,6 +293,8 @@ public class CheckoutController {
         CheckoutRecord updated = store.markCancelled(id)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT,
                 "Only unpaid checkouts can be cancelled."));
+        audit.record(apiKey != null && !apiKey.isBlank() ? "merchant:" + checkout.merchantKey() : "buyer",
+            "checkout.cancelled", "checkout", id, null);
         return ResponseEntity.ok(body(updated));
     }
 
@@ -337,6 +358,8 @@ public class CheckoutController {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
                 "The checkout changed while refunding; read it again before retrying.");
         }
+        audit.record("merchant:" + merchant.keyId(), "checkout.refunded", "checkout", id,
+            Map.of("amount_minor", refundAmount, "currency", checkout.currency(), "journal", refundJournalId));
         return ResponseEntity.ok(body(updated));
     }
 
@@ -419,6 +442,9 @@ public class CheckoutController {
         if (checkout.rail() != null) {
             result.put("rail", checkout.rail());
             result.put("rail_reference", checkout.railReference());
+            if (checkout.payerInstruction() != null && "processing".equals(checkout.status())) {
+                result.put("payer_instruction", checkout.payerInstruction());
+            }
         }
         if (checkout.failureReason() != null) {
             result.put("failure_reason", checkout.failureReason());

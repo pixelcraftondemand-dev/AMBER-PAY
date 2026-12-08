@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import sl.anbarrpay.coreapi.compliance.AuditLog;
 import sl.anbarrpay.coreapi.ledger.LedgerWalletService;
 
 @RestController
@@ -28,11 +29,13 @@ public class AuthController {
     private final OtpService otpService;
     private final MfaStore mfaStore;
     private final LoginRateLimiter rateLimiter;
+    private final AuditLog audit;
 
     public AuthController(AuthUserStore authUserStore, LedgerWalletService ledgerWalletService,
             AuthSessionStore sessionStore, PinTokenStore pinTokenStore,
             TransactionPinStore transactionPinStore, OtpService otpService,
-            MfaStore mfaStore, LoginRateLimiter rateLimiter) {
+            MfaStore mfaStore, LoginRateLimiter rateLimiter, AuditLog audit) {
+        this.audit = audit;
         this.authUserStore = authUserStore;
         this.ledgerWalletService = ledgerWalletService;
         this.sessionStore = sessionStore;
@@ -63,9 +66,11 @@ public class AuthController {
             }
             rateLimiter.recordSuccess(request.email(), ip);
             AuthSessionStore.SessionTokens tokens = sessionStore.createSession(user.id());
+            audit.record(user.id(), "auth.login", "user", user.id(), Map.of("ip", ip));
             return ResponseEntity.ok(tokenBody(tokens));
         } catch (ResponseStatusException ex) {
             rateLimiter.recordFailure(request.email(), ip);
+            auditLoginFailure(request.email(), ip, "password");
             throw ex;
         }
     }
@@ -95,11 +100,19 @@ public class AuthController {
         }
         if (!totpOk && !otpFallbackOk) {
             rateLimiter.recordFailure(request.email(), ip);
+            auditLoginFailure(request.email(), ip, "mfa");
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "That code didn't work.");
         }
         rateLimiter.recordSuccess(request.email(), ip);
         AuthSessionStore.SessionTokens tokens = sessionStore.createSession(user.id());
+        audit.record(user.id(), "auth.login", "user", user.id(), Map.of("ip", ip, "mfa", true));
         return ResponseEntity.ok(tokenBody(tokens));
+    }
+
+    /** The email is stored hashed: the trail is permanent, and investigators can hash to search. */
+    private void auditLoginFailure(String email, String ip, String step) {
+        String key = AuthState.hashKey(email == null ? "" : email.trim().toLowerCase());
+        audit.record(null, "auth.login_failed", "login", key, Map.of("ip", ip, "step", step));
     }
 
     @PostMapping("/refresh")
@@ -155,7 +168,12 @@ public class AuthController {
         @Valid @RequestBody PinVerifyRequest request
     ) {
         String userId = sessionStore.requireUserId(authorization);
-        transactionPinStore.verify(userId, request.pin());
+        try {
+            transactionPinStore.verify(userId, request.pin());
+        } catch (ResponseStatusException ex) {
+            audit.record(userId, "auth.pin_failed", "user", userId, Map.of("status", ex.getStatusCode().value()));
+            throw ex;
+        }
         String pinToken = pinTokenStore.issue(userId);
         return ResponseEntity.ok(Map.of("pin_token", pinToken));
     }
@@ -169,6 +187,7 @@ public class AuthController {
         String userId = sessionStore.requireUserId(authorization);
         otpService.verify(userId, "pin_change", request.otp());
         transactionPinStore.setPin(userId, request.pin());
+        audit.record(userId, "auth.pin_set", "user", userId, null);
         return ResponseEntity.ok(Map.of("status", "pin_set"));
     }
 
@@ -215,6 +234,7 @@ public class AuthController {
             otpService.verify(user.id(), "password_reset", request.otp());
             authUserStore.updatePassword(user.id(), request.new_password());
             sessionStore.revokeAllSessions(user.id());
+            audit.record(user.id(), "auth.password_reset", "user", user.id(), null);
         }
         return ResponseEntity.ok(Map.of("status", "password_reset"));
     }
@@ -241,6 +261,7 @@ public class AuthController {
         @Valid @RequestBody MfaActivateRequest request) {
         String userId = sessionStore.requireUserId(authorization);
         mfaStore.activate(userId, request.code());
+        audit.record(userId, "auth.mfa_enabled", "user", userId, null);
         return ResponseEntity.ok(Map.of("status", "mfa_enabled"));
     }
 
@@ -252,6 +273,7 @@ public class AuthController {
         String userId = sessionStore.requireUserId(authorization);
         otpService.verify(userId, "profile_change", request.otp());
         mfaStore.disable(userId);
+        audit.record(userId, "auth.mfa_disabled", "user", userId, null);
         return ResponseEntity.ok(Map.of("status", "mfa_disabled"));
     }
 

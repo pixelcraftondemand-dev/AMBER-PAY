@@ -39,11 +39,17 @@ ledger:
 #
 # Payments (docs/merchant-checkout.md). mobile-money-mode defaults to
 # 'disabled' (every mobile-money payment refused); 'sandbox' moves no real
-# money. Override with ANBARR_PAYMENTS_MOBILEMONEYMODE etc.
+# money; 'monime' collects Orange Money / Afrimoney through Monime (real money
+# with a live mon_ token, Monime's test environment with mon_test_).
+# Override with ANBARR_PAYMENTS_MOBILEMONEYMODE etc.
 anbarr:
   payments:
-    mobile-money-mode: disabled
+    mobile-money-mode: ${ANBARR_PAYMENTS_MOBILEMONEYMODE:disabled}
     checkout-ttl-minutes: 30
+    monime:
+      access-token: ${MONIME_ACCESS_TOKEN:}
+      space-id: ${MONIME_SPACE_ID:}
+      webhook-secret: ${MONIME_WEBHOOK_SECRET:}
 
 management:
   endpoints:

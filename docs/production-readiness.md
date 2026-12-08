@@ -11,20 +11,20 @@ verification by the appropriate humans and authorities.
 
 | # | Item | Status | Notes |
 |---|---|---|---|
-| 1 | Authentication complete | 🔶 | design: docs/authentication.md; Java core to build |
+| 1 | Authentication complete | 🔶 | sessions, PIN, OTP, MFA and login limits stored in Postgres (V4, survive restarts and multiple instances); OTP by SMS through Twilio (`anbarr.otp.delivery=twilio`) |
 | 2 | MFA complete | 🔶 | TOTP + OTP fallback; passkeys behind flag |
-| 3 | Authorization complete | 🔶 | design: docs/authorization.md; RBAC to build |
+| 3 | Authorization complete | 🔶 | roles admin/ops/support/compliance enforced on admin endpoints, every denial audited (V5); merchant + buyer binding on checkouts |
 | 4 | Ledger complete | ✅ | engine, holds, idempotency, derived balances, reversals + refunds |
 | 5 | Double-entry accounting verified | ✅ | Σdebits=Σcredits per journal; property + integration tests |
 | 6 | Idempotency complete | ✅ | hard backstop + request-hash replay check + key expiry/reclaim/prune (migration 0004) |
 | 7 | Transaction state machine complete | 🔶 | design: docs/transaction-state-machine.md; Java states to build |
 | 8 | Fraud controls complete | 🔶 | design: docs/fraud-risk.md |
-| 9 | KYC architecture complete | 🔶 | design: docs/kyc-aml.md |
+| 9 | KYC architecture complete | 🔶 | submission, four-eyes review, tiers 0–2, atomic daily limits on transfers and wallet checkouts; limit values and the ID-check provider await BSL / vendor |
 | 10 | AML/compliance review complete | 🛑 | REGULATORY_REVIEW_REQUIRED (A1–A11) |
-| 11 | Provider integrations tested | 🔶 | sandbox adapters planned; Orange Money first |
-| 12 | Webhooks secured | 🔶 | design: docs/providers-webhooks.md |
-| 13 | Reconciliation complete | ✅ | matcher + scheduler + sinks implemented; rail sources stubbed |
-| 14 | Audit logging complete | 🔶 | design: docs/security-controls.md §4; table to build |
+| 11 | Provider integrations tested | 🔶 | Monime adapter (Orange Money + Afrimoney) tested against a stand-in; needs a run with real Monime test credentials |
+| 12 | Webhooks secured | ✅ | inbound: HMAC + timestamp window + durable de-duplication; outbound: signed, outbox, backoff, dead-letter |
+| 13 | Reconciliation complete | ✅ | scheduler runs in the ledger binary when `LEDGER_RECONCILE_STATEMENTS_DIR` is set; statements come from rail exports; bridge sign convention fixed (collections count as money in) |
+| 14 | Audit logging complete | ✅ | append-only `app.audit_events` (database trigger); logins, PIN, MFA, password resets, KYC, roles, transfers, checkouts, refunds, collections, limit blocks |
 | 15 | Encryption complete | 🔶 | TLS/at-rest designed; field-level + key rotation to build |
 | 16 | Secrets management complete | 🔶 | env-injected; Secrets Manager at deploy; gitleaks live |
 | 17 | Rate limiting complete | 🔶 | design in docs/security-controls.md §1 row 19 |

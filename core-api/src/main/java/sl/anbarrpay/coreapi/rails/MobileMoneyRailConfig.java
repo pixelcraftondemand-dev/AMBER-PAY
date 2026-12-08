@@ -1,5 +1,8 @@
 package sl.anbarrpay.coreapi.rails;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.net.http.HttpClient;
+import java.time.Duration;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -14,7 +17,7 @@ public class MobileMoneyRailConfig {
     private static final Logger log = LoggerFactory.getLogger(MobileMoneyRailConfig.class);
 
     @Bean
-    public MobileMoneyRail mobileMoneyRail(PaymentsProperties payments) {
+    public MobileMoneyRail mobileMoneyRail(PaymentsProperties payments, ObjectMapper json) {
         String mode = payments.getMobileMoneyMode() == null ? "disabled"
             : payments.getMobileMoneyMode().trim().toLowerCase();
         switch (mode) {
@@ -23,13 +26,20 @@ public class MobileMoneyRailConfig {
                     + "Never run this mode in production.");
                 return new SandboxMobileMoneyRail();
             }
+            case "monime" -> {
+                HttpClient http = HttpClient.newBuilder()
+                    .connectTimeout(Duration.ofSeconds(10))
+                    .followRedirects(HttpClient.Redirect.NEVER)
+                    .build();
+                return new MonimeMobileMoneyRail(payments.getMonime(), http, json);
+            }
             case "disabled" -> {
                 log.info("[rails] mobile money is disabled; mobile-money checkout payments are refused.");
                 return new DisabledRail();
             }
             default -> throw new IllegalStateException(
-                "anbarr.payments.mobile-money-mode must be 'disabled' or 'sandbox', got '" + mode
-                    + "'. No live rail adapter is installed yet.");
+                "anbarr.payments.mobile-money-mode must be 'disabled', 'sandbox' or 'monime', got '"
+                    + mode + "'.");
         }
     }
 
@@ -40,7 +50,7 @@ public class MobileMoneyRailConfig {
         }
 
         @Override
-        public String requestCollection(CollectionRequest request) {
+        public Collection requestCollection(CollectionRequest request) {
             throw new RailUnavailableException("Mobile money is not available.");
         }
     }

@@ -22,8 +22,9 @@ public class PaymentsProperties {
      * Mobile-money rail mode. {@code disabled} (default) refuses every
      * mobile-money payment — fail closed. {@code sandbox} accepts requests
      * with SANDBOX- references and resolves them only through signed rail
-     * callbacks; no real money moves. A live mode arrives with the first real
-     * Orange Money / Afrimoney adapter.
+     * callbacks; no real money moves. {@code monime} collects real Orange Money
+     * and Afrimoney through Monime (see {@link Monime}); with a mon_test_ token it
+     * runs against Monime's test environment.
      */
     private String mobileMoneyMode = "disabled";
 
@@ -37,6 +38,75 @@ public class PaymentsProperties {
         "USD", "11111111-1111-4111-8111-111111111402"));
 
     private Webhooks webhooks = new Webhooks();
+
+    private Monime monime = new Monime();
+
+    /**
+     * Monime (docs.monime.io): the Sierra Leone aggregator for Orange Money and Afrimoney,
+     * used when {@code mobile-money-mode} is {@code monime}. The access token and webhook
+     * secret are secrets: set them from the environment, never in a committed file.
+     */
+    public static class Monime {
+        private String baseUrl = "https://api.monime.io";
+        private String apiVersion = "caph.2025-08-23";
+        /** {@code mon_test_...} for Monime's test environment, {@code mon_...} for live. */
+        private String accessToken = "";
+        /** The Monime space ({@code spc-...}) that receives the money. */
+        private String spaceId = "";
+        /** HMAC secret from the webhook configured in the Monime dashboard (32–100 chars). */
+        private String webhookSecret = "";
+        /** How long a buyer has to dial the payment code. */
+        private String codeDuration = "30m";
+        private int timeoutSeconds = 20;
+        /**
+         * Anbarr rail id → Monime provider id. The defaults follow Monime's examples
+         * (m17, m18); confirm them against your Monime dashboard before going live.
+         */
+        private Map<String, String> providerIds = new LinkedHashMap<>(Map.of(
+            "orange-money", "m17",
+            "afrimoney", "m18"));
+
+        /** Refuses to start Monime mode half-configured. */
+        public void validate() {
+            if (accessToken == null || !accessToken.startsWith("mon_")) {
+                throw new IllegalStateException("anbarr.payments.monime.access-token must be a Monime token (mon_...).");
+            }
+            if (spaceId == null || !spaceId.startsWith("spc-")) {
+                throw new IllegalStateException("anbarr.payments.monime.space-id must be a Monime space id (spc-...).");
+            }
+            if (webhookSecret == null || webhookSecret.length() < 32) {
+                throw new IllegalStateException("anbarr.payments.monime.webhook-secret must be at least 32 characters.");
+            }
+            // Plain http is accepted only for a stand-in server on this machine (tests).
+            boolean local = baseUrl != null
+                && (baseUrl.startsWith("http://127.0.0.1:") || baseUrl.startsWith("http://localhost:"));
+            if (baseUrl == null || !(baseUrl.startsWith("https://") || local)) {
+                throw new IllegalStateException("anbarr.payments.monime.base-url must be https.");
+            }
+            if (providerIds == null || providerIds.isEmpty()) {
+                throw new IllegalStateException("anbarr.payments.monime.provider-ids must map at least one rail.");
+            }
+        }
+
+        public boolean isTestToken() { return accessToken != null && accessToken.startsWith("mon_test_"); }
+
+        public String getBaseUrl() { return baseUrl; }
+        public void setBaseUrl(String v) { this.baseUrl = v == null ? null : v.replaceAll("/+$", ""); }
+        public String getApiVersion() { return apiVersion; }
+        public void setApiVersion(String v) { this.apiVersion = v; }
+        public String getAccessToken() { return accessToken; }
+        public void setAccessToken(String v) { this.accessToken = v == null ? "" : v.trim(); }
+        public String getSpaceId() { return spaceId; }
+        public void setSpaceId(String v) { this.spaceId = v == null ? "" : v.trim(); }
+        public String getWebhookSecret() { return webhookSecret; }
+        public void setWebhookSecret(String v) { this.webhookSecret = v == null ? "" : v.trim(); }
+        public String getCodeDuration() { return codeDuration; }
+        public void setCodeDuration(String v) { this.codeDuration = v; }
+        public int getTimeoutSeconds() { return timeoutSeconds; }
+        public void setTimeoutSeconds(int v) { this.timeoutSeconds = v; }
+        public Map<String, String> getProviderIds() { return providerIds; }
+        public void setProviderIds(Map<String, String> v) { this.providerIds = v; }
+    }
 
     public static class Webhooks {
         /** Runs the background dispatcher. Tests turn it off and drive it directly. */
@@ -73,5 +143,7 @@ public class PaymentsProperties {
     public Map<String, String> getRailBridgeAccounts() { return railBridgeAccounts; }
     public void setRailBridgeAccounts(Map<String, String> v) { this.railBridgeAccounts = v; }
     public Webhooks getWebhooks() { return webhooks; }
+    public Monime getMonime() { return monime; }
+    public void setMonime(Monime v) { this.monime = v; }
     public void setWebhooks(Webhooks v) { this.webhooks = v; }
 }

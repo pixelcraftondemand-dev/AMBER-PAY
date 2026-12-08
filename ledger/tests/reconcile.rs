@@ -259,7 +259,7 @@ async fn service_balanced_end_to_end() {
     post_rail_tied(&engine, bridge, wallet, "rc-e2e-2", "OM-REF-2", 7_000).await;
 
     let source = RailStatementSource::Stub {
-        lines: vec![line("OM-REF-1", -5_000), line("OM-REF-2", -7_000)],
+        lines: vec![line("OM-REF-1", 5_000), line("OM-REF-2", 7_000)],
     };
     let service = ReconcileService::new(p.clone());
     let (start, end) = window();
@@ -272,7 +272,7 @@ async fn service_balanced_end_to_end() {
     assert_eq!(report.matched, 2);
     assert_eq!(report.statement_count, 2);
     assert_eq!(report.ledger_count, 2);
-    assert_eq!(report.bridge_movement_minor, Some(-12_000));
+    assert_eq!(report.bridge_movement_minor, Some(12_000));
     assert!(report.unmatched_on_rail.is_empty());
     assert!(report.unmatched_on_ledger.is_empty());
 }
@@ -290,7 +290,7 @@ async fn service_detects_statement_line_without_journal() {
 
     // The rail reports an extra 100 that the ledger never saw.
     let source = RailStatementSource::Stub {
-        lines: vec![line("OM-REF-1", -5_000), line("OM-REF-9", -100)],
+        lines: vec![line("OM-REF-1", 5_000), line("OM-REF-9", 100)],
     };
     let service = ReconcileService::new(p.clone());
     let (start, end) = window();
@@ -340,7 +340,7 @@ async fn scheduler_records_balanced_run_in_db() {
     let scheduler = scheduler_with_source(
         &p,
         RailStatementSource::Stub {
-            lines: vec![line("OM-REF-1", -5_000)],
+            lines: vec![line("OM-REF-1", 5_000)],
         },
     )
     .await;
@@ -375,7 +375,7 @@ async fn scheduler_records_drift_run_and_alerts() {
     let scheduler = scheduler_with_source(
         &p,
         RailStatementSource::Stub {
-            lines: vec![line("OM-REF-1", -5_000), line("OM-REF-9", -100)],
+            lines: vec![line("OM-REF-1", 5_000), line("OM-REF-9", 100)],
         },
     )
     .await;
@@ -503,7 +503,7 @@ async fn scheduler_keeps_running_when_sink_fails() {
     let scheduler = ReconcileScheduler::new(
         ReconcileService::new(p.clone()),
         RailStatementSource::Stub {
-            lines: vec![line("OM-REF-1", -5_000)],
+            lines: vec![line("OM-REF-1", 5_000)],
         },
         AlertSink::Db {
             pool: closed_pool().await,
@@ -560,7 +560,7 @@ async fn scheduler_spawn_ticks_and_shuts_down_on_signal() {
     let scheduler = ReconcileScheduler::new(
         ReconcileService::new(p.clone()),
         RailStatementSource::Stub {
-            lines: vec![line("OM-REF-1", -5_000)],
+            lines: vec![line("OM-REF-1", 5_000)],
         },
         AlertSink::Db { pool: p.clone() },
         vec![ReconcileTask {

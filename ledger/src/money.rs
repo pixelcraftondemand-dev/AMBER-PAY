@@ -10,7 +10,10 @@ pub type MinorUnits = i64;
 /// Fiat currencies supported by the ledger. Sierra Leone (SLE) primary, USD secondary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Currency {
+    // Aliases: rail statement exports and other callers write ISO codes.
+    #[serde(alias = "SLE")]
     Sle,
+    #[serde(alias = "USD")]
     Usd,
 }
 

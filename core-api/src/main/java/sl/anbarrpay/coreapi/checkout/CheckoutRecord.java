@@ -26,6 +26,8 @@ public record CheckoutRecord(
     String rail,
     String railPhone,
     String railReference,
+    /** What the buyer must do to pay, e.g. the USSD code to dial; null when not needed. */
+    String payerInstruction,
     String failureReason,
     Instant expiresAt,
     Instant paidAt,

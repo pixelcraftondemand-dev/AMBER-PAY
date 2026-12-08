@@ -3,11 +3,11 @@ package sl.anbarrpay.coreapi.auth;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
@@ -18,6 +18,10 @@ import org.springframework.web.server.ResponseStatusException;
  * - 5 failed attempts → 1 min lockout; 10 cumulative → 15 min;
  * - verification issues a pin_token via {@link PinTokenStore} (TTL 2 min);
  * - change requires a verified OTP (purpose pin_change) — enforced by callers.
+ *
+ * The hash and the lockout counters are one durable record ({@link AuthState}), and each
+ * verification runs under that record's row lock: a restart no longer clears a lockout, and
+ * parallel guesses cannot slip past the attempt limit.
  */
 @Service
 public class TransactionPinStore {
@@ -31,22 +35,34 @@ public class TransactionPinStore {
     // 1 parallelism — OWASP-aligned parameters for interactive verification.
     private final PasswordEncoder argon2 = new Argon2PasswordEncoder(16, 32, 1, 32768, 3);
 
-    private record PinRecord(String pinHash, int cumulativeFailures) {}
+    private final AuthState.Entries<PinState> pins;
 
-    private final Map<String, PinRecord> pinsByUserId = new ConcurrentHashMap<>();
-    private final Map<String, FailureState> failuresByUserId = new ConcurrentHashMap<>();
+    /**
+     * {@code cumulativeFailures} resets only on a PIN change; {@code consecutive},
+     * {@code lockedUntil} and {@code lastFailureAt} clear on a successful verify.
+     */
+    record PinState(String pinHash, int cumulativeFailures, int consecutive, Instant lockedUntil,
+                    Instant lastFailureAt) {}
 
-    private record FailureState(int consecutive, Instant lockedUntil, Instant firstSeenAt) {}
+    private enum Outcome { NO_PIN, LOCKED, OK, WRONG, WRONG_NOW_LOCKED }
+
+    public TransactionPinStore() {
+        this(new InMemoryAuthState());
+    }
+
+    @Autowired
+    public TransactionPinStore(AuthState state) {
+        this.pins = state.entries("pin.state", PinState.class);
+    }
 
     /** Sets (or changes) the PIN. OTP verification is the caller's gate. */
     public void setPin(String userId, String rawPin) {
         validateFormat(rawPin);
-        pinsByUserId.put(userId, new PinRecord(argon2.encode(rawPin), 0));
-        failuresByUserId.remove(userId);
+        pins.put(userId, userId, new PinState(argon2.encode(rawPin), 0, 0, null, null), null);
     }
 
     public boolean hasPin(String userId) {
-        return pinsByUserId.containsKey(userId);
+        return pins.get(userId).isPresent();
     }
 
     /**
@@ -55,45 +71,40 @@ public class TransactionPinStore {
      * never a permanent account-level disclosure).
      */
     public void verify(String userId, String rawPin) {
-        PinRecord record = pinsByUserId.get(userId);
-        if (record == null) {
-            // No PIN set yet: registration seeds one, but never leak that here.
-            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "PIN verification failed.");
-        }
+        AtomicReference<Outcome> outcome = new AtomicReference<>();
+        pins.update(userId, userId, null, state -> {
+            Instant now = Instant.now();
+            if (state == null) {
+                outcome.set(Outcome.NO_PIN);
+                return null;
+            }
+            if (state.lockedUntil() != null && now.isBefore(state.lockedUntil())) {
+                outcome.set(Outcome.LOCKED);
+                return state;
+            }
+            if (rawPin != null && argon2.matches(rawPin, state.pinHash())) {
+                outcome.set(Outcome.OK);
+                return new PinState(state.pinHash(), state.cumulativeFailures(), 0, null, null);
+            }
+            boolean stale = state.lastFailureAt() == null
+                || state.lastFailureAt().isBefore(now.minus(LOCKOUT_CUMULATIVE.multipliedBy(2)));
+            int consecutive = (stale ? 0 : state.consecutive()) + 1;
+            int cumulative = state.cumulativeFailures() + 1;
+            Instant lockedUntil = null;
+            if (cumulative >= LOCKOUT_THRESHOLD_CUMULATIVE || consecutive >= LOCKOUT_THRESHOLD_FIRST) {
+                lockedUntil = now.plus(cumulative >= LOCKOUT_THRESHOLD_CUMULATIVE ? LOCKOUT_CUMULATIVE : LOCKOUT_FIRST);
+            }
+            outcome.set(lockedUntil == null ? Outcome.WRONG : Outcome.WRONG_NOW_LOCKED);
+            return new PinState(state.pinHash(), cumulative, consecutive, lockedUntil, now);
+        });
 
-        FailureState failure = failuresByUserId.get(userId);
-        if (failure != null && failure.lockedUntil() != null && Instant.now().isBefore(failure.lockedUntil())) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
+        switch (outcome.get()) {
+            case OK -> { }
+            case LOCKED, WRONG_NOW_LOCKED -> throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
                 "Too many PIN attempts. Try again later.");
+            // No PIN set yet: never leak that here.
+            case NO_PIN, WRONG -> throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "PIN verification failed.");
         }
-
-        if (argon2.matches(rawPin, record.pinHash())) {
-            failuresByUserId.remove(userId);
-            return;
-        }
-
-        int consecutive = (failure == null || expired(failure) ? 0 : failure.consecutive()) + 1;
-        int cumulative = record.cumulativeFailures() + 1;
-        Instant lockedUntil = null;
-        if (cumulative >= LOCKOUT_THRESHOLD_CUMULATIVE || consecutive >= LOCKOUT_THRESHOLD_FIRST) {
-            lockedUntil = Instant.now().plus(
-                cumulative >= LOCKOUT_THRESHOLD_CUMULATIVE ? LOCKOUT_CUMULATIVE : LOCKOUT_FIRST);
-        }
-        failuresByUserId.put(userId, new FailureState(consecutive, lockedUntil, Instant.now()));
-        // Track cumulative failures on the pin record itself (reset only on
-        // successful verify or PIN change).
-        pinsByUserId.put(userId, new PinRecord(record.pinHash(), cumulative));
-
-        if (lockedUntil != null) {
-            throw new ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,
-                "Too many PIN attempts. Try again later.");
-        }
-        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "PIN verification failed.");
-    }
-
-    private boolean expired(FailureState failure) {
-        // A clean window longer than the cumulative lockout resets consecutive counting.
-        return failure.firstSeenAt().isBefore(Instant.now().minus(LOCKOUT_CUMULATIVE.multipliedBy(2)));
     }
 
     private void validateFormat(String rawPin) {

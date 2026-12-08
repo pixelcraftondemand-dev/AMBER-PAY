@@ -1,5 +1,7 @@
 package sl.anbarrpay.coreapi.checkout;
 
+import java.util.Map;
+import sl.anbarrpay.coreapi.compliance.AuditLog;
 import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -45,10 +47,12 @@ public class MobileMoneyCollections {
     private final WebhookOutbox outbox;
     private final PaymentsProperties payments;
     private final TransactionTemplate tx;
+    private final AuditLog audit;
 
     public MobileMoneyCollections(CheckoutStore store, MobileMoneyRail rail, LedgerWalletService ledger,
             MerchantWallets merchantWallets, WebhookOutbox outbox, PaymentsProperties payments,
-            TransactionTemplate tx) {
+            TransactionTemplate tx, AuditLog audit) {
+        this.audit = audit;
         this.store = store;
         this.rail = rail;
         this.ledger = ledger;
@@ -76,9 +80,9 @@ public class MobileMoneyCollections {
         CheckoutRecord claimed = store.startRailCollection(checkout.id(), normalizedRail, phone)
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "Checkout is not payable."));
 
-        String reference;
+        MobileMoneyRail.Collection collection;
         try {
-            reference = rail.requestCollection(new MobileMoneyRail.CollectionRequest(
+            collection = rail.requestCollection(new MobileMoneyRail.CollectionRequest(
                 normalizedRail, phone, claimed.amountMinor(), claimed.currency(), claimed.id(),
                 "collect-" + claimed.id() + "-" + UUID.randomUUID()));
         } catch (MobileMoneyRail.RailUnavailableException e) {
@@ -86,7 +90,7 @@ public class MobileMoneyCollections {
             throw new ResponseStatusException(HttpStatus.BAD_GATEWAY,
                 "The mobile money provider did not accept the request; try again.");
         }
-        return store.attachRailReference(claimed.id(), reference)
+        return store.attachRailReference(claimed.id(), collection.reference(), collection.payerInstruction())
             .orElseGet(() -> store.find(claimed.id()).orElseThrow());
     }
 
@@ -121,6 +125,9 @@ public class MobileMoneyCollections {
         if (amountMinor != checkout.amountMinor() || currency == null
                 || !currency.trim().equalsIgnoreCase(checkout.currency())) {
             store.flag(checkout.id(), "rail_amount_mismatch: reported " + amountMinor + " " + currency);
+            audit.record("rail:" + railId, "collection.amount_mismatch", "checkout", checkout.id(),
+                Map.of("reported_minor", amountMinor, "reported_currency", String.valueOf(currency),
+                    "expected_minor", checkout.amountMinor(), "reference", reference));
             log.error("[collections] {} rail {} reported {} {} for a checkout of {} {}; not credited, needs review",
                 checkout.id(), reference, amountMinor, currency, checkout.amountMinor(), checkout.currency());
             return Resolution.AMOUNT_MISMATCH;
@@ -142,6 +149,9 @@ public class MobileMoneyCollections {
         return tx.execute(s -> store.markPaidByRail(checkout.id(), journalId)
             .map(paid -> {
                 outbox.enqueue("checkout.succeeded", paid);
+                audit.record("rail:" + railId, "checkout.paid", "checkout", checkout.id(), Map.of(
+                    "method", "mobile_money", "amount_minor", checkout.amountMinor(),
+                    "currency", checkout.currency(), "reference", reference, "journal", journalId));
                 return Resolution.SUCCEEDED;
             })
             .orElse(Resolution.ALREADY_FINAL));

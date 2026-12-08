@@ -1,78 +1,86 @@
 package sl.anbarrpay.coreapi.auth;
 
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.Base64;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+/**
+ * Opaque access/refresh sessions (docs/authentication.md §3).
+ *
+ * Sessions are durable ({@link AuthState}, table app.auth_state): a restart or a second
+ * instance no longer logs everyone out (audit C-1). Only SHA-256 hashes of tokens are stored,
+ * so a database read does not yield a usable session. Every token row is owned by its user, so
+ * revoking a user's sessions removes all of them, including access tokens left behind by
+ * refresh rotation (audit C-12). Tokens are 256 bits from SecureRandom rather than UUIDs.
+ */
 @Service
 public class AuthSessionStore {
 
     static final Duration ACCESS_TOKEN_TTL = Duration.ofSeconds(900);
     static final Duration REFRESH_TOKEN_TTL = Duration.ofDays(14);
+    private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final Map<String, AccessToken> accessTokens = new ConcurrentHashMap<>();
-    private final Map<String, RefreshToken> refreshTokens = new ConcurrentHashMap<>();
-    private final Map<String, java.util.List<String>> accessTokensByUser = new ConcurrentHashMap<>();
-    private final Map<String, String> refreshByUser = new ConcurrentHashMap<>();
-    private final PasswordEncoder noopEncoder = new BCryptPasswordEncoder();
+    private final AuthState.Entries<AccessToken> accessTokens;
+    private final AuthState.Entries<RefreshToken> refreshTokens;
+    private final PasswordEncoder passwordEncoder = new BCryptPasswordEncoder();
 
     public record SessionTokens(String accessToken, String refreshToken, long expiresIn) {}
 
-    private record AccessToken(String userId, Instant expiresAt) {
-        boolean expired() {
-            return Instant.now().isAfter(expiresAt);
-        }
+    record AccessToken(String userId, Instant expiresAt) {}
+
+    /** {@code parentAccessHash}: the access token issued alongside, revoked on rotation. */
+    record RefreshToken(String userId, String parentAccessHash, Instant expiresAt) {}
+
+    /** Unit tests: state in process memory. */
+    public AuthSessionStore() {
+        this(new InMemoryAuthState());
     }
 
-    private record RefreshToken(String userId, String parentAccessToken, Instant expiresAt) {
-        boolean expired() {
-            return Instant.now().isAfter(expiresAt);
-        }
+    @Autowired
+    public AuthSessionStore(AuthState state) {
+        this.accessTokens = state.entries("session.access", AccessToken.class);
+        this.refreshTokens = state.entries("session.refresh", RefreshToken.class);
     }
 
     public SessionTokens createSession(String userId) {
-        AccessToken access = new AccessToken(userId, Instant.now().plus(ACCESS_TOKEN_TTL));
-        String accessToken = Token.newToken();
-        accessTokens.put(accessToken, access);
-        accessTokensByUser.computeIfAbsent(userId, ignored -> new java.util.concurrent.CopyOnWriteArrayList<>()).add(accessToken);
+        Instant now = Instant.now();
+        String accessToken = newToken();
+        String accessHash = AuthState.hashKey(accessToken);
+        Instant accessExpiry = now.plus(ACCESS_TOKEN_TTL);
+        accessTokens.put(accessHash, userId, new AccessToken(userId, accessExpiry), accessExpiry);
 
-        RefreshToken refresh = new RefreshToken(userId, accessToken, Instant.now().plus(REFRESH_TOKEN_TTL));
-        String refreshToken = Token.newToken();
-        refreshTokens.put(refreshToken, refresh);
-        refreshByUser.put(userId, refreshToken);
-
+        String refreshToken = newToken();
+        Instant refreshExpiry = now.plus(REFRESH_TOKEN_TTL);
+        refreshTokens.put(AuthState.hashKey(refreshToken), userId,
+            new RefreshToken(userId, accessHash, refreshExpiry), refreshExpiry);
         return new SessionTokens(accessToken, refreshToken, ACCESS_TOKEN_TTL.toSeconds());
     }
 
     /** Password check helper (kept here so tests and the controller share one path). */
     public boolean passwordMatches(AuthUserStore.UserRecord user, String rawPassword) {
-        return noopEncoder.matches(rawPassword, user.passwordHash());
+        return passwordEncoder.matches(rawPassword, user.passwordHash());
     }
 
     /** Revokes every session for the user (password reset, §8). */
     public void revokeAllSessions(String userId) {
-        java.util.List<String> tokens = accessTokensByUser.remove(userId);
-        if (tokens != null) {
-            tokens.forEach(accessTokens::remove);
-        }
-        String refresh = refreshByUser.remove(userId);
-        if (refresh != null) {
-            refreshTokens.remove(refresh);
-        }
+        accessTokens.removeByOwner(userId);
+        refreshTokens.removeByOwner(userId);
     }
 
     public SessionTokens refreshSession(String refreshToken) {
-        // Remove first: a replayed refresh token finds nothing on its second use.
-        RefreshToken refresh = refreshTokens.remove(refreshToken);
-        if (refresh == null || refresh.expired()) {
+        if (refreshToken == null || refreshToken.isBlank()) {
             throw new UnauthorizedException("Authentication required.");
         }
+        // Take first: a replayed refresh token finds nothing on its second use.
+        RefreshToken refresh = refreshTokens.take(AuthState.hashKey(refreshToken))
+            .orElseThrow(() -> new UnauthorizedException("Authentication required."));
         // Revoke the parent access token so a rotated session family is fully dead.
-        accessTokens.remove(refresh.parentAccessToken());
+        accessTokens.take(refresh.parentAccessHash());
         return createSession(refresh.userId());
     }
 
@@ -86,24 +94,16 @@ public class AuthSessionStore {
         if (token.isBlank()) {
             throw new UnauthorizedException("Authentication required.");
         }
-
-        AccessToken access = accessTokens.get(token);
-        if (access == null) {
-            throw new UnauthorizedException("Authentication required.");
-        }
-        if (access.expired()) {
-            accessTokens.remove(token);
-            throw new UnauthorizedException("Authentication required.");
-        }
-        return access.userId();
+        // Expired rows are invisible to get(), so an expired token reads as unknown.
+        return accessTokens.get(AuthState.hashKey(token))
+            .map(AccessToken::userId)
+            .orElseThrow(() -> new UnauthorizedException("Authentication required."));
     }
 
-    private static final class Token {
-        private Token() {}
-
-        static String newToken() {
-            return java.util.UUID.randomUUID().toString();
-        }
+    private static String newToken() {
+        byte[] bytes = new byte[32];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
     public static class UnauthorizedException extends RuntimeException {

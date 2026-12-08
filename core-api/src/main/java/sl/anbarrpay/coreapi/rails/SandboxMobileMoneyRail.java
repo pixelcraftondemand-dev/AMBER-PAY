@@ -25,8 +25,8 @@ public class SandboxMobileMoneyRail implements MobileMoneyRail {
     }
 
     @Override
-    public String requestCollection(CollectionRequest request) {
-        return "SANDBOX-" + UUID.nameUUIDFromBytes(
-            ("collect:" + request.idempotencyKey()).getBytes(StandardCharsets.UTF_8));
+    public Collection requestCollection(CollectionRequest request) {
+        return new Collection("SANDBOX-" + UUID.nameUUIDFromBytes(
+            ("collect:" + request.idempotencyKey()).getBytes(StandardCharsets.UTF_8)), null);
     }
 }

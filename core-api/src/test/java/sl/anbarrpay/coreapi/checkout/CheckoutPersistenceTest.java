@@ -107,7 +107,7 @@ class CheckoutPersistenceTest {
         Instant past = Instant.now().minus(5, ChronoUnit.MINUTES);
         store.insert(new CheckoutRecord(id, "mer-p", null, "created", 800, "SLE", "mobile_money",
             "late@example.com", "+23276555002", null, "P-3", "https://merchant.example.com/r",
-            "https://checkout.anbarrpay.sl/" + id, Map.of(), null, 0L, List.of(), null, null, null, null,
+            "https://checkout.anbarrpay.sl/" + id, Map.of(), null, 0L, List.of(), null, null, null, null, null,
             past, null, past));
 
         mockMvc.perform(post("/v1/checkouts/" + id + "/pay-mobile-money")

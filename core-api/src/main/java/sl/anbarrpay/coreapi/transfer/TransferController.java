@@ -1,5 +1,7 @@
 package sl.anbarrpay.coreapi.transfer;
 
+import sl.anbarrpay.coreapi.compliance.AuditLog;
+import sl.anbarrpay.coreapi.compliance.KycService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -27,13 +29,17 @@ public class TransferController {
     private final LedgerWalletService ledgerWalletService;
     private final AuthSessionStore sessionStore;
     private final PinTokenStore pinTokenStore;
+    private final KycService kyc;
+    private final AuditLog audit;
 
     public TransferController(AuthUserStore authUserStore, LedgerWalletService ledgerWalletService,
-            AuthSessionStore sessionStore, PinTokenStore pinTokenStore) {
+            AuthSessionStore sessionStore, PinTokenStore pinTokenStore, KycService kyc, AuditLog audit) {
         this.authUserStore = authUserStore;
         this.ledgerWalletService = ledgerWalletService;
         this.sessionStore = sessionStore;
         this.pinTokenStore = pinTokenStore;
+        this.kyc = kyc;
+        this.audit = audit;
     }
 
     @PostMapping("/transfers")
@@ -53,14 +59,28 @@ public class TransferController {
         AuthUserStore.UserRecord recipient = authUserStore.findByEmailOrPhone(request.recipient_email_or_phone())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST, "Recipient not found."));
 
-        LedgerWalletService.TransferResult result = ledgerWalletService.postTransfer(
-            payerUserId,
-            recipient.id(),
-            request.amount_minor(),
-            request.currency(),
-            request.note(),
-            idempotencyKey.trim()
-        );
+        // KYC tier limits (docs/kyc-aml.md): reserved before posting, given back on failure.
+        kyc.reserve(payerUserId, request.amount_minor(), request.currency());
+        LedgerWalletService.TransferResult result;
+        try {
+            result = ledgerWalletService.postTransfer(
+                payerUserId,
+                recipient.id(),
+                request.amount_minor(),
+                request.currency(),
+                request.note(),
+                idempotencyKey.trim()
+            );
+        } catch (RuntimeException e) {
+            kyc.release(payerUserId, request.amount_minor(), request.currency());
+            throw e;
+        }
+        if ("failed".equalsIgnoreCase(String.valueOf(result.status()))) {
+            kyc.release(payerUserId, request.amount_minor(), request.currency());
+        }
+        audit.record(payerUserId, "transfer.created", "transfer", result.id(), Map.of(
+            "amount_minor", request.amount_minor(), "currency", request.currency(),
+            "recipient", recipient.id(), "status", String.valueOf(result.status())));
 
         // journal_id is present ONLY when the ledger confirmed the posting;
         // for pending/unknown transfers the field is omitted (never null in a

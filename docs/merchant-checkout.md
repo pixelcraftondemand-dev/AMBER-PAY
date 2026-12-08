@@ -8,19 +8,20 @@ How a marketplace (ABU Marketplace is the first) takes payments through Anbarr P
 |---|---|
 | Checkouts stored in Postgres (`app.checkouts`, migration V2) | Done. Restart-safe, multi-instance-safe, idempotent per merchant. |
 | Wallet payment (`/confirm`, buyer session + PIN) | Done. Posts a real ledger journal. |
-| Mobile-money payment (`/pay-mobile-money`) | Done against the **sandbox** rail. No live Orange Money / Afrimoney adapter exists. |
-| Rail callback → checkout resolution | Done. HMAC-signed callbacks only. Amount and currency are checked before crediting. |
+| Mobile-money payment (`/pay-mobile-money`) | Done against the **sandbox** rail, and a **live adapter through Monime** (Orange Money + Afrimoney) is built and tested against a stand-in server. It has not run against Monime itself: that needs your Monime credentials (see *Going live with Monime*). |
+| Rail callback → checkout resolution | Done. HMAC-signed callbacks only. Amount and currency are checked before crediting. Monime webhooks are verified with Monime's own signature scheme and de-duplicated in Postgres. |
+| KYC limits | Done. Wallet checkouts and transfers are held to the payer's KYC tier limits (placeholder values until Bank of Sierra Leone sets them; `docs/kyc-aml.md`). |
 | Refunds | Done in the ledger. A wallet payment goes back to the buyer's wallet. A mobile-money payment goes back to the rail bridge and is reported `refund_payout: pending_rail_disbursement`, because no disbursement adapter exists yet. |
 | Outbound webhooks | Done. Transactional outbox, HMAC-signed, exponential backoff, dead-letter. |
 | Checkout expiry | Done. Unpaid checkouts expire after `checkout-ttl-minutes` and emit `checkout.expired`. |
 
 ### Not done, and outside this change
 
-- **Live rails.** An Orange Money or Afrimoney adapter needs the provider's API contract, merchant credentials and a signed agreement. It implements `MobileMoneyRail`, and nothing else changes.
+- **Live payouts and refunds to a phone.** Collections go live through Monime. Sending money out (payouts, refunds back to a buyer's phone) uses Monime's payouts API and is not built yet.
 - **Licensing.** Holding customer money in Sierra Leone requires Bank of Sierra Leone authorisation and a partner-bank escrow arrangement (production-readiness audit §K). Code cannot replace this.
 - **Wallet records are still in memory.** `LedgerWalletService` keeps its user → ledger-account map in memory. The ledger keeps the balances safe, but a restart loses the mapping until it is persisted (audit C-1).
 - **Stuck collections.** A checkout stays `processing` until its rail callback arrives. A reaper that asks the rail for the status of old processing checkouts needs a live rail's status API.
-- **Replay cache.** Rail callback event ids are de-duplicated in memory per instance. Crediting stays idempotent regardless: the ledger key is `collect-<checkout id>` and the state change is conditional.
+- **Replay cache (sandbox callbacks only).** Sandbox rail callback event ids are de-duplicated in memory per instance; Monime webhook ids are de-duplicated in Postgres (`app.rail_webhook_events`). Crediting stays idempotent regardless: the ledger key is `collect-<checkout id>` and the state change is conditional.
 
 ## Flow
 
@@ -88,12 +89,43 @@ anbarr.security.rail-webhook-secrets.orange-money=<secret>
 anbarr.security.rail-webhook-secrets.afrimoney=<secret>
 
 # payments
-anbarr.payments.mobile-money-mode=disabled   # disabled (default, refuses) | sandbox
+anbarr.payments.mobile-money-mode=disabled   # disabled (default, refuses) | sandbox | monime
 anbarr.payments.checkout-ttl-minutes=30
 anbarr.payments.webhooks.max-attempts=10
 ```
 
 The merchant's payout wallet must exist. Bootstrap tier: register the user `<key id>@merchant.anbarrpay.sl` and create its wallet. If a mobile-money collection succeeds before that wallet exists, the checkout is flagged `merchant_wallet_missing` and the rail is asked to redeliver.
+
+## Going live with Monime (Orange Money and Afrimoney)
+
+Orange Money and Afrimoney do not publish a self-serve merchant API in Sierra Leone. [Monime](https://docs.monime.io) is a licensed Sierra Leonean aggregator with one API for both, so Anbarr Pay connects to them through it.
+
+How a payment works: `pay-mobile-money` creates a one-time Monime **payment code** tied to the buyer's phone and the chosen network. The checkout response carries `payer_instruction` (for example "Dial *715*1*12345# on 076123456 and approve"), which the marketplace shows to the buyer. When the buyer approves, Monime calls the webhook, Anbarr Pay checks the signature and the amount, and credits the merchant.
+
+What you need to do (only you can, because it needs your identity and business documents):
+
+1. Create a Monime account at monime.io and finish their business verification.
+2. Create a **space**. Copy its space id (`spc-…`).
+3. Create a **test** access token (`mon_test_…`) first. Switch to a live token only after the test run below works.
+4. Add a webhook pointing at `https://<core-api host>/v1/rails/monime/webhook`, subscribed to `payment_code.completed`, `payment_code.expired` and `payment_code.cancelled`. Copy its signing secret.
+5. Check the provider ids for Orange Money and Afrimoney in the Monime dashboard. The defaults here are `m17` (Orange Money) and `m18` (Afrimoney); change them if your dashboard shows different ones.
+
+Configuration (environment variables, from the secrets manager in production, never committed):
+
+```properties
+ANBARR_PAYMENTS_MOBILEMONEYMODE=monime
+MONIME_ACCESS_TOKEN=mon_test_…           # live token only after testing
+MONIME_SPACE_ID=spc-…
+MONIME_WEBHOOK_SECRET=<signing secret, ≥32 chars>
+# optional
+anbarr.payments.monime.provider-ids.orange-money=m17
+anbarr.payments.monime.provider-ids.afrimoney=m18
+anbarr.payments.monime.code-duration=30m
+```
+
+The service refuses to start in `monime` mode if any of these is missing or the base URL is not https. Webhooks older than 5 minutes, unsigned, or signed with the wrong secret get 401 and credit nothing. A redelivered webhook is answered `duplicate`. If the ledger is down, the webhook gets 503 so Monime retries.
+
+Statements for reconciliation: export the day's Monime transactions and save them as `<rail>-<date>.json` (for example `orange_money-2026-12-08.json`: a JSON array of `{"external_reference": "<Monime payment code id>", "amount_minor": 25000, "currency": "SLE", "occurred_at": "2026-12-08T10:15:00Z"}`, money in positive, payouts negative) into the directory named by the ledger's `LEDGER_RECONCILE_STATEMENTS_DIR`. The ledger reconciles every 15 minutes and stores each run in `reconciliation_runs`.
 
 ## Testing with the sandbox rail
 

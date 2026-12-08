@@ -119,18 +119,18 @@ public class CheckoutStore {
             """, rail, phone, id);
     }
 
-    public Optional<CheckoutRecord> attachRailReference(String id, String railReference) {
+    public Optional<CheckoutRecord> attachRailReference(String id, String railReference, String payerInstruction) {
         return update("""
-            UPDATE app.checkouts SET rail_reference = ?
+            UPDATE app.checkouts SET rail_reference = ?, payer_instruction = ?
             WHERE id = ? AND status = 'processing' AND rail_reference IS NULL RETURNING *
-            """, railReference, id);
+            """, railReference, payerInstruction, id);
     }
 
     /** The rail never accepted the request: processing → created, so the buyer can try again. */
     public Optional<CheckoutRecord> abandonRailCollection(String id, String reason) {
         return update("""
             UPDATE app.checkouts SET status = 'created', rail = NULL, rail_phone = NULL, rail_reference = NULL,
-              failure_reason = ?
+              payer_instruction = NULL, failure_reason = ?
             WHERE id = ? AND status = 'processing' RETURNING *
             """, reason, id);
     }
@@ -211,6 +211,7 @@ public class CheckoutStore {
             rs.getString("rail"),
             rs.getString("rail_phone"),
             rs.getString("rail_reference"),
+            rs.getString("payer_instruction"),
             rs.getString("failure_reason"),
             instant(rs, "expires_at"),
             instant(rs, "paid_at"),

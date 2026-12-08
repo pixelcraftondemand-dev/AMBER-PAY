@@ -9,10 +9,10 @@ import java.util.Set;
  * signed rail callback ({@link RailController}), which is the only thing that
  * can mark a collection paid.
  *
- * Implementations: {@link SandboxMobileMoneyRail} (no money moves), and the
- * disabled rail (the default) which refuses everything. Live Orange Money and
- * Afrimoney adapters implement this same interface once provider agreements
- * and credentials exist.
+ * Implementations: {@link SandboxMobileMoneyRail} (no money moves),
+ * {@link MonimeMobileMoneyRail} (live Orange Money and Afrimoney through the
+ * Monime aggregator), and the disabled rail (the default) which refuses
+ * everything.
  */
 public interface MobileMoneyRail {
 
@@ -20,11 +20,16 @@ public interface MobileMoneyRail {
     Set<String> supportedRails();
 
     /**
-     * Sends the collection request. Returns the rail's reference for it.
-     * Throws {@link RailUnavailableException} when the rail did not accept the
-     * request — nothing was collected and the checkout may be retried.
+     * Sends the collection request. Returns the rail's reference for it and,
+     * for rails where the buyer acts first (Monime's USSD payment codes), what
+     * the buyer must do. Throws {@link RailUnavailableException} when the rail
+     * did not accept the request — nothing was collected and the checkout may
+     * be retried.
      */
-    String requestCollection(CollectionRequest request);
+    Collection requestCollection(CollectionRequest request);
+
+    /** {@code payerInstruction} is null when the rail prompts the phone itself. */
+    record Collection(String reference, String payerInstruction) {}
 
     record CollectionRequest(String rail, String phone, long amountMinor, String currency,
                              String checkoutId, String idempotencyKey) {}

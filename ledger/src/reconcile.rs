@@ -13,13 +13,15 @@
 //!    are reported for investigation.
 //!
 //! Sign convention (platform's point of view): **positive = money received by
-//! the platform** (a credit to `rail_bridge`), **negative = money paid out**
-//! (a debit to `rail_bridge`). Statement lines must use the same convention;
+//! the platform**, **negative = money paid out**. `rail_bridge` is the platform's
+//! claim on money held at the rail, so a collection DEBITS it (the bridge is the payer
+//! leg of a top-up or rail collection) and a payout CREDITS it: ledger amounts are
+//! therefore debit-positive on the bridge. Statement lines must use the same convention;
 //! adapters for each rail are responsible for converting the rail's own format.
 //!
-//! The real rail adapters are not wired yet (Orange Money comes first). The
-//! [`RailStatementSource::Stub`] variant lets the whole pipeline be exercised
-//! end-to-end today; a production source is added with the rail integration.
+//! Statements enter through [`RailStatementSource::Files`] (exports dropped in a directory;
+//! the ledger binary runs the scheduler when `LEDGER_RECONCILE_STATEMENTS_DIR` is set). The
+//! [`RailStatementSource::Stub`] and sandbox variants exercise the pipeline in tests.
 
 use crate::money::{Currency, MinorUnits};
 use chrono::{DateTime, Utc};
@@ -269,6 +271,14 @@ pub enum RailStatementSource {
     Sandbox {
         sandbox: crate::sandbox::SandboxSource,
     },
+    /// Statement exports on disk: every `<rail>-*.json` file in `dir` holds a JSON array of
+    /// [`StatementLine`] (signed platform view, see module docs). Files are re-read on every
+    /// fetch, so an export job or an operator can drop the day's statement in and the next
+    /// tick picks it up. This is how Monime / operator statements enter reconciliation until a
+    /// direct statement API is wired.
+    Files {
+        dir: std::path::PathBuf,
+    },
 }
 
 impl RailStatementSource {
@@ -302,6 +312,41 @@ impl RailStatementSource {
                 .filter(|line| line.occurred_at >= since && line.occurred_at < until)
                 .cloned()
                 .collect()),
+            RailStatementSource::Files { dir } => {
+                let prefix = format!("{}-", rail.as_str());
+                let entries = std::fs::read_dir(dir).map_err(|e| {
+                    ReconcileError::StatementFetch(format!("cannot read {}: {e}", dir.display()))
+                })?;
+                let mut lines = Vec::new();
+                for entry in entries {
+                    let path = entry
+                        .map_err(|e| ReconcileError::StatementFetch(e.to_string()))?
+                        .path();
+                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                    if !name.starts_with(&prefix) || !name.ends_with(".json") {
+                        continue;
+                    }
+                    let raw = std::fs::read_to_string(&path).map_err(|e| {
+                        ReconcileError::StatementFetch(format!(
+                            "cannot read {}: {e}",
+                            path.display()
+                        ))
+                    })?;
+                    // A malformed file fails the run loudly rather than reconciling half a statement.
+                    let parsed: Vec<StatementLine> = serde_json::from_str(&raw).map_err(|e| {
+                        ReconcileError::StatementFetch(format!(
+                            "{} is not a statement: {e}",
+                            path.display()
+                        ))
+                    })?;
+                    lines.extend(parsed.into_iter().filter(|line| {
+                        line.currency == currency
+                            && line.occurred_at >= since
+                            && line.occurred_at < until
+                    }));
+                }
+                Ok(lines)
+            }
         }
     }
 }
@@ -360,7 +405,7 @@ impl ReconcileService {
             "SELECT j.id,
                     j.payment_code,
                     j.type,
-                    CASE WHEN e.direction = 'credit' THEN e.amount_minor ELSE -e.amount_minor END,
+                    CASE WHEN e.direction = 'debit' THEN e.amount_minor ELSE -e.amount_minor END,
                     j.created_at
              FROM journals j
              JOIN entries e ON e.journal_id = j.id
@@ -421,7 +466,7 @@ impl ReconcileService {
         }
         let movement: i64 = sqlx::query_scalar(
             "SELECT COALESCE(
-                      SUM(CASE WHEN e.direction = 'credit' THEN e.amount_minor ELSE -e.amount_minor END),
+                      SUM(CASE WHEN e.direction = 'debit' THEN e.amount_minor ELSE -e.amount_minor END),
                       0)::bigint
              FROM entries e
              JOIN accounts a ON a.id = e.account_id
@@ -634,5 +679,85 @@ impl ReconcileScheduler {
                 }
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod file_source_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn file_source_reads_only_this_rails_lines_in_the_window() {
+        let dir = std::env::temp_dir().join(format!("anbarr-recon-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
+        let om = vec![
+            StatementLine {
+                external_reference: "pc-1".into(),
+                amount_minor: 5_000,
+                currency: Currency::Sle,
+                occurred_at: at("2026-12-01T10:00:00Z"),
+            },
+            StatementLine {
+                external_reference: "pc-old".into(),
+                amount_minor: 7_000,
+                currency: Currency::Sle,
+                occurred_at: at("2026-11-01T10:00:00Z"),
+            },
+            StatementLine {
+                external_reference: "pc-usd".into(),
+                amount_minor: 100,
+                currency: Currency::Usd,
+                occurred_at: at("2026-12-01T11:00:00Z"),
+            },
+        ];
+        std::fs::write(
+            dir.join("orange_money-2026-12-01.json"),
+            serde_json::to_string(&om).unwrap(),
+        )
+        .unwrap();
+        // Exports written with ISO currency codes are read too.
+        std::fs::write(
+            dir.join("afrimoney-2026-12-01.json"),
+            r#"[{"external_reference":"am-1","amount_minor":900,"currency":"SLE","occurred_at":"2026-12-01T09:00:00Z"}]"#,
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.txt"), "ignored").unwrap();
+
+        let source = RailStatementSource::Files { dir: dir.clone() };
+        let lines = source
+            .fetch(
+                Rail::OrangeMoney,
+                Currency::Sle,
+                at("2026-12-01T00:00:00Z"),
+                at("2026-12-02T00:00:00Z"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].external_reference, "pc-1");
+        let am = source
+            .fetch(
+                Rail::Afrimoney,
+                Currency::Sle,
+                at("2026-12-01T00:00:00Z"),
+                at("2026-12-02T00:00:00Z"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(am.len(), 1);
+        assert_eq!(am[0].amount_minor, 900);
+
+        std::fs::write(dir.join("orange_money-broken.json"), "{not json").unwrap();
+        assert!(source
+            .fetch(
+                Rail::OrangeMoney,
+                Currency::Sle,
+                at("2026-12-01T00:00:00Z"),
+                at("2026-12-02T00:00:00Z")
+            )
+            .await
+            .is_err());
+        std::fs::remove_dir_all(&dir).ok();
     }
 }
