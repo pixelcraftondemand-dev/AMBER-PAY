@@ -25,6 +25,10 @@
              at build time so the build works on Windows dev boxes and Linux CI
              alike (github.com/trustin/os-maven-plugin). -->
         <os.detect.classifier>true</os.detect.classifier>
+        <!-- Docker Engine 29 refuses the API version older Testcontainers
+             clients negotiate; 1.21.4 is the first release that works with it.
+             Overrides the version Spring Boot 3.3.x manages. -->
+        <testcontainers.version>1.21.4</testcontainers.version>
     </properties>
 
     <dependencies>
