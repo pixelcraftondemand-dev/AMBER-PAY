@@ -43,18 +43,34 @@ public class AgentController {
         this.agentAuthorizer = agentAuthorizer;
     }
 
+    /**
+     * Cash-in: the customer hands the agent cash and the agent's float pays the customer's
+     * wallet, as one real ledger journal. Idempotent per Idempotency-Key, so a retried request
+     * never credits twice; "completed" is reported only once the ledger has posted it.
+     */
     @PostMapping("/agents/cash-in")
     public ResponseEntity<Map<String, Object>> cashIn(
             @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @Valid @RequestBody CashMovementRequest request) {
         AgentAuthorizer.AgentPrincipal agent = agentAuthorizer.requireAgent(authorization);
+        if (idempotencyKey == null || idempotencyKey.isBlank()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                org.springframework.http.HttpStatus.BAD_REQUEST, "Idempotency-Key header is required.");
+        }
         AuthUserStore.UserRecord user = resolveUser(request.user_phone());
         LedgerWalletService.WalletRecord wallet = ledgerWalletService.findWalletForUser(user.id())
             .orElseGet(() -> ledgerWalletService.createWallet(user.id(), request.currency(), user.fullName() + " wallet"));
+        String floatAccount = ledgerWalletService.agentFloatAccount(agent.agentId(), request.currency());
+        String journalId = ledgerWalletService.postJournal(floatAccount, wallet.id(), request.amount_minor(),
+            request.currency(), "cash_in", "cash-in-" + agent.agentId() + "-" + idempotencyKey.trim(), "agent",
+            "cash-in");
 
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", UUID.randomUUID().toString());
+        body.put("id", UUID.nameUUIDFromBytes(("cash-in:" + agent.agentId() + ":" + idempotencyKey.trim())
+            .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString());
         body.put("status", "completed");
+        body.put("journal_id", journalId);
         body.put("agent_id", agent.agentId());
         body.put("user_phone", request.user_phone());
         body.put("customer_wallet_id", wallet.id());
@@ -63,24 +79,21 @@ public class AgentController {
         return ResponseEntity.ok(body);
     }
 
+    /**
+     * Cash-out is switched off. Taking money out of a customer's wallet needs the customer's own
+     * approval (their PIN or a one-time code on their phone); an agent knowing a phone number is
+     * not enough. Until that approval step exists this refuses instead of reporting a payout that
+     * never happened.
+     */
     @PostMapping("/agents/cash-out")
     public ResponseEntity<Map<String, Object>> cashOut(
             @RequestHeader(value = "Authorization", required = false) String authorization,
             @Valid @RequestBody CashMovementRequest request) {
-        AgentAuthorizer.AgentPrincipal agent = agentAuthorizer.requireAgent(authorization);
-        AuthUserStore.UserRecord user = resolveUser(request.user_phone());
-        LedgerWalletService.WalletRecord wallet = ledgerWalletService.findWalletForUser(user.id())
-            .orElseGet(() -> ledgerWalletService.createWallet(user.id(), request.currency(), user.fullName() + " wallet"));
-
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("id", UUID.randomUUID().toString());
-        body.put("status", "completed");
-        body.put("agent_id", agent.agentId());
-        body.put("user_phone", request.user_phone());
-        body.put("customer_wallet_id", wallet.id());
-        body.put("amount_minor", request.amount_minor());
-        body.put("currency", request.currency());
-        return ResponseEntity.ok(body);
+        agentAuthorizer.requireAgent(authorization);
+        throw new org.springframework.web.server.ResponseStatusException(
+            org.springframework.http.HttpStatus.NOT_IMPLEMENTED,
+            "Agent cash-out needs the customer's approval and is not available yet. "
+                + "The customer can withdraw to mobile money from the app.");
     }
 
     @GetMapping("/agents/float")

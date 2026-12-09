@@ -25,6 +25,7 @@ import org.springframework.test.context.TestPropertySource;
 })
 class AgentControllerSecurityTest {
 
+
     @Autowired
     private MockMvc mockMvc;
 
@@ -74,6 +75,7 @@ class AgentControllerSecurityTest {
     void cashInWithValidAgentCredentialIsAccepted() throws Exception {
         mockMvc.perform(post("/v1/agents/cash-in")
                 .header("Authorization", VALID)
+                .header("Idempotency-Key", "sec-" + System.nanoTime())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"user_phone\":\"+23230000002\",\"amount_minor\":5000,\"currency\":\"SLE\"}"))
             .andExpect(status().isOk())

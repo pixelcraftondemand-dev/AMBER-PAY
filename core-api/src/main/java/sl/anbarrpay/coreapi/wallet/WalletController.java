@@ -69,8 +69,8 @@ public class WalletController {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Wallet not found.");
         }
 
-        List<Map<String, Object>> entries = ledgerWalletService.transactionsForWallet(id).stream()
-            .limit(limit)
+        LedgerWalletService.StatementPage page = ledgerWalletService.statement(id, limit, cursor);
+        List<Map<String, Object>> entries = page.entries().stream()
             .map(entry -> {
                 Map<String, Object> entryMap = new LinkedHashMap<>();
                 entryMap.put("entry_id", entry.entry_id());
@@ -86,7 +86,7 @@ public class WalletController {
 
         return ResponseEntity.ok(Map.of(
             "entries", entries,
-            "next_page_token", ""
+            "next_page_token", page.nextPageToken() == null ? "" : page.nextPageToken()
         ));
     }
 

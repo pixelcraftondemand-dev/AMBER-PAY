@@ -121,6 +121,17 @@ public class AuthController {
         return ResponseEntity.ok(tokenBody(tokens));
     }
 
+    /** Ends this device's session. Always 200: a stale or repeated logout changes nothing. */
+    @PostMapping("/logout")
+    public ResponseEntity<Map<String, Object>> logout(
+        @org.springframework.web.bind.annotation.RequestHeader(value = "Authorization", required = false) String authorization,
+        @RequestBody(required = false) Map<String, Object> body
+    ) {
+        Object refresh = body == null ? null : body.get("refresh_token");
+        sessionStore.endSession(authorization, refresh instanceof String text ? text : null);
+        return ResponseEntity.ok(Map.of("status", "signed_out"));
+    }
+
     @PostMapping("/register")
     public ResponseEntity<Map<String, Object>> register(@Valid @RequestBody RegisterRequest request) {
         AuthUserStore.UserRecord user = authUserStore.register(
@@ -130,11 +141,23 @@ public class AuthController {
             request.password()
         );
 
-        LedgerWalletService.WalletRecord wallet = ledgerWalletService.createWallet(
-            user.id(),
-            "SLE",
-            request.full_name() + " wallet"
-        );
+        // The ledger opens the wallet. If it cannot be reached the account still exists and the
+        // wallet is opened on first use (createWallet is idempotent in the ledger); no wallet is
+        // ever invented in Core API memory.
+        Map<String, Object> walletBody = new java.util.LinkedHashMap<>();
+        try {
+            LedgerWalletService.WalletRecord wallet = ledgerWalletService.createWallet(
+                user.id(), "SLE", request.full_name() + " wallet");
+            walletBody.put("id", wallet.id());
+            walletBody.put("currency", wallet.currency());
+            walletBody.put("available_minor", wallet.available_minor());
+            walletBody.put("held_minor", wallet.held_minor());
+            walletBody.put("total_minor", wallet.total_minor());
+            walletBody.put("status", wallet.status());
+        } catch (sl.anbarrpay.coreapi.ledger.LedgerUnavailableException ex) {
+            walletBody.put("currency", "SLE");
+            walletBody.put("status", "pending");
+        }
 
         // New accounts get a PIN seeded from the registration flow? No — the
         // PIN is set explicitly via /v1/auth/pin/set (OTP-gated). Nothing here
@@ -146,14 +169,7 @@ public class AuthController {
                 "phone", user.phone(),
                 "full_name", user.fullName()
             ),
-            "wallet", Map.of(
-                "id", wallet.id(),
-                "currency", wallet.currency(),
-                "available_minor", wallet.available_minor(),
-                "held_minor", wallet.held_minor(),
-                "total_minor", wallet.total_minor(),
-                "status", wallet.status()
-            )
+            "wallet", walletBody
         ));
     }
 

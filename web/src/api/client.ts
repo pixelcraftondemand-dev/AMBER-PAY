@@ -100,8 +100,11 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
     const err = problem?.error;
     const retryAfterHeader = res.headers.get('Retry-After');
     const retryAfter = retryAfterHeader ? Number(retryAfterHeader) : undefined;
+    // A 404 with the API's own error body is a real "not found" (an unknown wallet, a revoked
+    // link). Only a bare 404 (no API behind the proxy) or a gateway error means the Core API
+    // is not reachable. A 503 from the API itself (ledger down) keeps its own message.
     const coreApiUnavailable =
-      res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504;
+      ((res.status === 404 || res.status === 503) && !err) || res.status === 502 || res.status === 504;
     throw new ApiError(
       res.status,
       coreApiUnavailable ? 'core_api_unavailable' : err?.code ?? 'unknown_error',

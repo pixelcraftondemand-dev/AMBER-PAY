@@ -67,6 +67,12 @@ public class GlobalExceptionHandler {
         return problem(HttpStatus.SERVICE_UNAVAILABLE, "ledger_unavailable", ex.getMessage(), null);
     }
 
+    @ExceptionHandler(sl.anbarrpay.coreapi.ledger.LedgerWalletService.InsufficientFundsException.class)
+    public ResponseEntity<Map<String, Object>> handleInsufficientFunds(
+            sl.anbarrpay.coreapi.ledger.LedgerWalletService.InsufficientFundsException ex) {
+        return problem(HttpStatus.CONFLICT, "insufficient_funds", ex.getMessage(), null);
+    }
+
     // Without this handler the catch-all below would swallow
     // ResponseStatusException and turn intentional 4xx responses into 500s.
     @ExceptionHandler(ResponseStatusException.class)

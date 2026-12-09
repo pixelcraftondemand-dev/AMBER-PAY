@@ -46,6 +46,13 @@ public class PostgresTestContainer implements ContextCustomizer {
     }
 
     private void initialize(ConfigurableApplicationContext context) {
+        // Every context talks to the shared in-process fake ledger and keeps its pool small:
+        // the suite caches several contexts and each holds its own connections.
+        TestPropertyValues.of(
+            "ledger.grpc.address=" + FakeLedger.address(),
+            "spring.datasource.hikari.maximum-pool-size=4",
+            "spring.datasource.hikari.minimum-idle=0"
+        ).applyTo(context.getEnvironment());
         // An externally provided database (CI service container, dev Postgres)
         // takes precedence over starting a Testcontainers instance; Flyway
         // migrates it exactly the same way.

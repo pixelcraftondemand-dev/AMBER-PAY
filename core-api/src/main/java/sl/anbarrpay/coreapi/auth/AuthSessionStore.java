@@ -72,6 +72,26 @@ public class AuthSessionStore {
         refreshTokens.removeByOwner(userId);
     }
 
+    /**
+     * Logout: ends the session this device holds. The refresh token and the access token issued
+     * with it are removed, and so is the access token the request was made with. Unknown or
+     * already-ended tokens are ignored, so logging out twice is harmless.
+     */
+    public void endSession(String authorizationHeader, String refreshToken) {
+        if (refreshToken != null && !refreshToken.isBlank()) {
+            refreshTokens.take(AuthState.hashKey(refreshToken))
+                .ifPresent(refresh -> accessTokens.take(refresh.parentAccessHash()));
+        }
+        if (authorizationHeader != null && !authorizationHeader.isBlank()) {
+            String token = authorizationHeader.startsWith("Bearer ")
+                ? authorizationHeader.substring("Bearer ".length()).trim()
+                : authorizationHeader.trim();
+            if (!token.isBlank()) {
+                accessTokens.take(AuthState.hashKey(token));
+            }
+        }
+    }
+
     public SessionTokens refreshSession(String refreshToken) {
         if (refreshToken == null || refreshToken.isBlank()) {
             throw new UnauthorizedException("Authentication required.");
