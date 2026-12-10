@@ -1,10 +1,10 @@
 > [!IMPORTANT]
-> This repository currently contains the ledger service only. The Core API (auth, KYC, fraud, provider rails, webhook dispatch, transaction state machine) does not exist yet — see [docs/architecture.md](docs/architecture.md). The web client cannot complete a real request without it.
+> This repository contains the Rust ledger service, a partial Java Core API, and the React web client. The Core API now implements selected endpoints and database-backed user registration, but several stores remain in-memory and provider integrations and webhook dispatch are not complete. The stack is not production-ready; see [docs/repo-scope.md](docs/repo-scope.md) and the [production-readiness audit](docs/audit/2026-09-19-production-readiness-audit.md).
 
-# Anbarr Pay — Ledger Service (Rust)
+# Anbarr Pay — Ledger Service, Core API, and Web Client
 
 The double-entry ledger engine for **ANBARR PAY** (Sierra Leone; SLE primary, USD
-secondary). This crate (`anbarr-ledger`) is the correctness-critical money path:
+secondary) is the correctness-critical money path:
 journal posting, holds, idempotency, derived balances, fee math, and rail
 reconciliation. Only this service ever writes to the ledger tables — enforced
 with separate database roles, not convention.
@@ -31,6 +31,7 @@ ledger/                   the anbarr-ledger crate
   src/types.rs            domain types (sum types, no illegal states)
   migrations/             sqlx migrations (schema is version-controlled)
   tests/                  integration tests (real Postgres) + property tests
+core-api/                 Java / Spring Boot API (partial implementation)
 web/                      React (TypeScript, Vite) SPA — the thin view layer
 docs/                     architecture, API surface, and schema proposals
 .github/workflows/        CI + nightly security pipelines

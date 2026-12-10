@@ -229,9 +229,9 @@ retry, PIN verification before money movement, server-authoritative status
 only, honest pending/unknown states (never fake success/failure), and the §53
 screen states.
 
-What the UI implements today vs. what still needs the Core API (§73):
+What the UI implements today vs. what still needs additional Core API work (§73):
 
-- **Implemented client-side, blocked only by the missing Core API**: login
+- **Implemented client-side, with backend support varying by journey**: login
   (+MFA step), registration, password reset, KYC status/submission/documents,
   wallets, activity/statements, send, top-up, withdraw (verified
   beneficiaries only), receive (money requests), beneficiaries, buyer

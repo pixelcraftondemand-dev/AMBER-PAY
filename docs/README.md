@@ -1,6 +1,6 @@
 # ANBARR PAY — Design Deliverables
 
-Start here for repo scope: [repo-scope.md](repo-scope.md) explains what is implemented today vs. designed but not built vs. not started. The repository is the ledger service plus the complete web-client view layer; the Core API that would make the product end-to-end functional is still future work.
+Start here for repo scope: [repo-scope.md](repo-scope.md) explains what is implemented today vs. partial, designed, or not started. The repository includes the Rust ledger, a partial Java Core API, and the React web client; end-to-end and production readiness still have significant gaps.
 
 Index of the AnbarrPay checklist deliverables (§1/§78). Status: ✅ written ·
 🔶 partial · ⛔ not started.
