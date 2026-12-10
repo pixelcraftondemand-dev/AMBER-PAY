@@ -82,6 +82,9 @@ export interface TopupResponse {
   id: string;
   status: string;
   rail_reference?: string;
+  /** What to do on the phone, e.g. "Dial *715*1*12345# … and approve". */
+  payer_instruction?: string;
+  failure_reason?: string;
 }
 
 /** One line of a wallet statement — mirrors ledger gRPC `ListEntries.Entry`
@@ -164,6 +167,7 @@ export interface WithdrawalResponse {
   status: string;
   hold_id?: string;
   rail_reference?: string;
+  failure_reason?: string;
 }
 
 // ------------------------------------------------------------------

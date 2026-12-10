@@ -49,6 +49,8 @@ public class MonimeWebhookController {
     private final PaymentsProperties payments;
     private final MobileMoneyCollections collections;
     private final RefundPayouts refundPayouts;
+    @org.springframework.beans.factory.annotation.Autowired
+    private sl.anbarrpay.coreapi.topup.WalletRails walletRails;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final Clock clock;
@@ -105,10 +107,14 @@ public class MonimeWebhookController {
             String payoutId = root.path("object").path("id").asText(data.path("id").asText(""));
             boolean completed = "payout.completed".equals(eventName);
             try {
-                boolean ours = refundPayouts.resolve(payoutId, completed ? "completed" : "failed",
-                    completed ? null : MonimeMobileMoneyRail.failureText(data.path("failureDetail")));
+                String reason = completed ? null : MonimeMobileMoneyRail.failureText(data.path("failureDetail"));
+                boolean ours = refundPayouts.resolve(payoutId, completed ? "completed" : "failed", reason)
+                    || walletRails.resolvePayout(payoutId, completed ? "completed" : "failed", reason);
                 return ResponseEntity.ok(result(eventId, eventName, ours ? (completed ? "paid_out" : "payout_failed")
                     : "unknown_payout"));
+            } catch (sl.anbarrpay.coreapi.ledger.LedgerUnavailableException e) {
+                release(eventId);
+                return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(Map.of("error", "ledger_unavailable"));
             } catch (RuntimeException e) {
                 release(eventId);
                 throw e;

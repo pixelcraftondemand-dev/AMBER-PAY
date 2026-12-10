@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ApiError } from '../api/client';
 import type { Currency, TopupResponse } from '../api/types';
 import { request } from '../api/requests';
-import { pinVerificationUnavailable } from '../hooks/useTransferSubmit';
+import { verifyPin } from '../api/pin';
 import { Money, formatMinorUnits } from '../components/Money';
 import { StatusPill } from '../components/StatusPill';
 import { Keypad, PinDots } from '../components/Keypad';
@@ -41,6 +41,21 @@ export function Topup() {
   const [pinToken, setPinToken] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
+  // While the top-up waits for the phone, ask the server every few seconds until it settles.
+  const waitingId =
+    step.kind === 'result' && !['COMPLETED', 'FAILED'].includes(step.result.status) ? step.result.id : null;
+  useEffect(() => {
+    if (!waitingId) return;
+    const timer = window.setInterval(() => {
+      request<TopupResponse>(`/topups/${encodeURIComponent(waitingId)}`)
+        .then((latest) =>
+          setStep((s) => (s.kind === 'result' && s.result.id === latest.id ? { ...s, result: latest } : s)),
+        )
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearInterval(timer);
+  }, [waitingId]);
+
   if (!online) {
     return <ScreenState kind="offline" />;
   }
@@ -49,7 +64,7 @@ export function Topup() {
     if (step.kind === 'submitting') return;
     setStep({ kind: 'submitting' });
     try {
-      const token = pinToken ?? (await pinVerificationUnavailable());
+      const token = pinToken ?? (await verifyPin(pin));
       setPinToken(token);
       setPin('');
       const result = await request<TopupResponse>('/topups', {
@@ -255,6 +270,7 @@ export function Topup() {
 
   const { result } = step;
   const completed = result.status === 'COMPLETED';
+  const failed = result.status === 'FAILED';
   return (
     <div className="pending-state" style={{ flex: 1 }}>
       <div className="ring">
@@ -269,7 +285,15 @@ export function Topup() {
           </svg>
         )}
       </div>
-      <h2 style={{ margin: 0 }}>{completed ? 'Top-up confirmed' : "We're confirming your top-up"}</h2>
+      <h2 style={{ margin: 0 }}>
+        {completed ? 'Top-up confirmed' : failed ? "Top-up didn't go through" : 'Approve it on your phone'}
+      </h2>
+      {!completed && !failed && result.payer_instruction && (
+        <p style={{ fontSize: '.95rem', margin: 0, fontWeight: 600 }}>{result.payer_instruction}</p>
+      )}
+      {failed && result.failure_reason && (
+        <p className="muted" style={{ fontSize: '.85rem', margin: 0 }}>{result.failure_reason}</p>
+      )}
       <p className="muted" style={{ fontSize: '.85rem', margin: 0 }}>
         {formatMinorUnits(step.amountMinor, step.currency)} via{' '}
         {RAILS.find((r) => r.value === rail)?.label ?? rail}

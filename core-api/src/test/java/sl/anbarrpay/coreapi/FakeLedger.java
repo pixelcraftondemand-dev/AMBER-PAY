@@ -158,4 +158,31 @@ public final class FakeLedger extends LedgerGrpc.LedgerImplBase {
         observer.onNext(response);
         observer.onCompleted();
     }
+
+    @Override
+    public void refundPayment(LedgerOuterClass.RefundRequest request,
+            StreamObserver<LedgerOuterClass.JournalResponse> observer) {
+        String key = request.getIdempotencyScope() + ":refund:" + request.getIdempotencyKey();
+        LedgerOuterClass.TransferResponse replay = journalsByKey.get(key);
+        String journal;
+        if (replay != null) {
+            journal = replay.getJournalId();
+        } else {
+            journal = UUID.randomUUID().toString();
+            String from = request.getRefundFromAccountId();
+            String to = request.getRefundToAccountId();
+            long amount = request.getAmountMinor();
+            Instant now = Instant.now();
+            balances.merge(from, -amount, Long::sum);
+            balances.merge(to, amount, Long::sum);
+            String currency = accounts.containsKey(to) ? accounts.get(to).currency() : "SLE";
+            entries.computeIfAbsent(from, k -> new ArrayList<>()).add(new Entry(UUID.randomUUID().toString(), journal,
+                "refund", "debit", amount, currency, now));
+            entries.computeIfAbsent(to, k -> new ArrayList<>()).add(new Entry(UUID.randomUUID().toString(), journal,
+                "refund", "credit", amount, currency, now));
+            journalsByKey.put(key, LedgerOuterClass.TransferResponse.newBuilder().setJournalId(journal).build());
+        }
+        observer.onNext(LedgerOuterClass.JournalResponse.newBuilder().setJournalId(journal).build());
+        observer.onCompleted();
+    }
 }

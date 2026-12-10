@@ -291,58 +291,17 @@ class TransferControllerTest {
     }
 
     @Test
-    void topupCreatesAndLooksUpTransaction() throws Exception {
+    void topupIsRefusedWhileMobileMoneyIsSwitchedOff() throws Exception {
+        // This context runs with mobile money disabled: no rail can collect, so the top-up is
+        // refused up front instead of being recorded as a "pending" that can never complete.
         String accessToken = loginAccessToken("user@example.com", "secret-seed-demo-pass");
         String pinToken = issuePinToken(accessToken);
-        String response = mockMvc.perform(post("/v1/topups")
+        mockMvc.perform(post("/v1/topups")
                 .header("Authorization", "Bearer " + accessToken)
                 .header("Pin-Token", pinToken)
                 .header("Idempotency-Key", "topup-key-1")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"rail\":\"orange_money\",\"destination_phone\":\"+23276000000\",\"amount_minor\":2500,\"currency\":\"SLE\"}"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-
-        Matcher matcher = Pattern.compile("\"id\":\"([^\"]+)\"").matcher(response);
-        if (!matcher.find()) {
-            throw new IllegalStateException("Topup response did not include an id: " + response);
-        }
-        String id = matcher.group(1);
-
-        mockMvc.perform(get("/v1/topups/" + id)
-                .header("Authorization", "Bearer " + accessToken)
-                .accept(MediaType.APPLICATION_JSON))
-            .andExpect(status().isOk())
-            .andExpect(jsonPath("$.id").value(id));
-    }
-
-    @Test
-    void topupHidesForeignTopups() throws Exception {
-        String accessToken = loginAccessToken("user@example.com", "secret-seed-demo-pass");
-        String pinToken = issuePinToken(accessToken);
-        String response = mockMvc.perform(post("/v1/topups")
-                .header("Authorization", "Bearer " + accessToken)
-                .header("Pin-Token", pinToken)
-                .header("Idempotency-Key", "topup-key-foreign")
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"rail\":\"orange_money\",\"destination_phone\":\"+23276000001\",\"amount_minor\":1500,\"currency\":\"SLE\"}"))
-            .andExpect(status().isOk())
-            .andReturn()
-            .getResponse()
-            .getContentAsString();
-
-        Matcher matcher = Pattern.compile("\"id\":\"([^\"]+)\"").matcher(response);
-        if (!matcher.find()) {
-            throw new IllegalStateException("Topup response did not include an id: " + response);
-        }
-        String id = matcher.group(1);
-
-        authUserStore.register("topup-attacker@example.com", "+23230000014", "Topup Attacker", "Password123!");
-        String attackerToken = loginAccessToken("topup-attacker@example.com", "Password123!");
-        mockMvc.perform(get("/v1/topups/" + id)
-                .header("Authorization", "Bearer " + attackerToken))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isConflict());
     }
 }

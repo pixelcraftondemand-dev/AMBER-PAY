@@ -45,9 +45,6 @@ public class LedgerWalletService {
     private final Map<String, WalletRecord> walletsById = new ConcurrentHashMap<>();
     private final Map<String, List<WalletRecord>> walletsByUserId = new ConcurrentHashMap<>();
     private final Map<String, TransferResult> transfersById = new ConcurrentHashMap<>();
-    private final Map<String, TopupResult> topupsById = new ConcurrentHashMap<>();
-    // Idempotency replay cache: key → transfer/topup id whose result is replayed.
-    private final Map<String, String> topupIdByKey = new ConcurrentHashMap<>();
     private final LedgerGrpc.LedgerBlockingStub ledger;
     /**
      * Durable links (app.wallets, app.transfers). Absent only in plain unit tests, where the
@@ -579,31 +576,6 @@ public class LedgerWalletService {
         public InsufficientFundsException(String message) {
             super(message);
         }
-    }
-
-    public TopupResult postTopup(String userId, String rail, String destinationPhone, long amountMinor,
-            String currency, String idempotencyKey) {
-        String replayId = topupIdByKey.get(idempotencyKey);
-        if (replayId != null) {
-            return topupsById.get(replayId);
-        }
-
-        WalletRecord wallet = findWalletForUser(userId)
-            .orElseGet(() -> createWallet(userId, currency, "Top-up wallet"));
-
-        // Rail-dependent flow (docs/transaction-state-machine.md §3.3): the
-        // rail call is not atomic with the ledger; until a real rail adapter
-        // confirms, the top-up stays PENDING — recorded, retryable, never
-        // claimed completed.
-        TopupResult result = new TopupResult(UUID.randomUUID().toString(), "PENDING", rail,
-            destinationPhone, amountMinor, currency, idempotencyKey, null, userId);
-        topupsById.put(result.id(), result);
-        topupIdByKey.putIfAbsent(idempotencyKey, result.id());
-        return result;
-    }
-
-    public Optional<TopupResult> getTopup(String id) {
-        return Optional.ofNullable(topupsById.get(id));
     }
 
     public List<StatementEntry> transactionsForWallet(String walletId) {

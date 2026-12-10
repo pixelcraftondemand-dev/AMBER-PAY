@@ -1,5 +1,7 @@
 package sl.anbarrpay.coreapi.checkout;
 
+import sl.anbarrpay.coreapi.topup.WalletRails;
+
 import java.util.Map;
 import sl.anbarrpay.coreapi.compliance.AuditLog;
 import java.util.Set;
@@ -49,6 +51,8 @@ public class MobileMoneyCollections {
     private final TransactionTemplate tx;
     private final AuditLog audit;
     private final DealGuard dealGuard;
+    @org.springframework.beans.factory.annotation.Autowired
+    private org.springframework.beans.factory.ObjectProvider<WalletRails> walletRailsProvider;
 
     public MobileMoneyCollections(CheckoutStore store, MobileMoneyRail rail, LedgerWalletService ledger,
             MerchantWallets merchantWallets, WebhookOutbox outbox, PaymentsProperties payments,
@@ -105,7 +109,11 @@ public class MobileMoneyCollections {
             String currency) {
         CheckoutRecord checkout = store.findByRailReference(railId, reference).orElse(null);
         if (checkout == null) {
-            return Resolution.UNKNOWN_REFERENCE;
+            // Not a checkout: it may be a wallet top-up collected on the same rail.
+            WalletRails walletRails = walletRailsProvider.getIfAvailable();
+            if (walletRails == null) return Resolution.UNKNOWN_REFERENCE;
+            return Resolution.valueOf(walletRails.resolveCollection(reference, reportedStatus, amountMinor, currency)
+                .name());
         }
         if (!"processing".equals(checkout.status())) {
             return Resolution.ALREADY_FINAL;
